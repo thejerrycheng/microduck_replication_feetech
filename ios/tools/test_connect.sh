@@ -21,7 +21,7 @@ done; done
 for ((i = 1; i <= D; i++)); do
   echo "TRIAL find=drop i=$i" >> "$LOG"
   (while ! grep -q READY_FOR_DROP "$LOG.drop" 2>/dev/null; do sleep 0.5; done
-   ssh -o BatchMode=yes microduck 'systemctl --user stop duck-studio; sleep 8; systemctl --user start duck-studio') &
+   ssh -o BatchMode=yes daisy 'systemctl --user stop duck-studio; sleep 8; systemctl --user start duck-studio') &
   : > "$LOG.drop"; run env TEST_RUNNER_DROP=1 | tee "$LOG.drop" >> "$LOG"; wait
 done
 rm -f "$LOG.drop"

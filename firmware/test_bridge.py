@@ -70,7 +70,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--reboots", type=int, default=3)
-    ap.add_argument("--host", default="microduck")
+    ap.add_argument("--host", default="daisy")
     ap.add_argument("--only", help="run only the cases whose name contains this, keep the others' saved results")
     a = ap.parse_args()
     url = f"http://{ssh(a.host, 'hostname').strip()}.local:8770"

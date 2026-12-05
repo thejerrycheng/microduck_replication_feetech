@@ -36,3 +36,7 @@ openmicroduck_image/
 # this duck's own calibration: lives on the duck, with a local copy here
 firmware/calibration.json
 .venv-cad/
+
+# face pictures collected by the studio (personal), and the face detector model beside them
+firmware/faces/
+firmware/voice/

@@ -286,6 +286,179 @@ Set ID, the live plots and the rest work as with an adapter. The duck's user mus
 `sudo usermod -aG dialout radxa` on the duck, then reboot. Checked only against a fake servo on a pseudo-terminal
 (with and without the transmit echo a half-duplex adapter produces), not on the duck.
 
+### Faces: collecting a person's pictures
+
+The **Faces** button in the dock (last one) collects the pictures the duck needs to tell people apart. Type a name,
+press Start, look at the duck: it asks for seven head poses (straight, left, right, chin up, chin down, 40 cm, 1 m)
+and keeps three pictures of each, 21 in about a minute. The computer says each pose aloud and the duck pecks at
+every picture it keeps. A frame is kept only when the middle of the picture is neither dark nor burnt out and has
+held still. The pictures stay on the computer the studio runs on, in `firmware/faces/<name>/<nnn>_<pose>.png`
+(upright, 240 × 320; the folder is not in git). A name's chip fills the field to add more; its × (pressed twice)
+deletes that person's pictures.
+
+**Recognise** (the button under the names) is the demo: four times a second the frame goes to the studio, which
+finds every face in it (YuNet), turns each into SFace's 128 numbers and compares them with the collected pictures;
+the picture shows a green box with the name, or an orange one with "?" when nobody matches (cosine under 0.363,
+OpenCV's threshold for this model).
+
+The work is shared with the duck, following what each step costs on its processor (`face_bench.sh`, one core:
+finding the faces 73 ms a frame, the print 348 ms a face; `docs/face_bench_results.json`):
+
+| where | file | what it does |
+|---|---|---|
+| duck | `duck_faces.py`, a child of the agent (GET `/faces`) | finds the faces, 4 times a second, on one core at low priority; sends each one cut out as a JPEG (2.5 to 19 kB) with its landmarks. Runs only while somebody asks; stops 3 s after |
+| this computer | `studio.py` `face_seen` | straightens each cut-out, turns it into a print, names it from the collected pictures |
+
+The window's heading says which way is in use: "Duck finds, computer names", or "Computer only" when the duck's
+half cannot run (hover the text for the duck's reason), in which case the whole frame is sent and this computer does
+both steps, as in the first version. The duck's half needs an OpenCV on the duck (`face_bench.sh` leaves one in
+`~/microduck/facebench/lib`) and the detector's model, which the studio sends with the agent when it is in
+`firmware/faces/`.
+
+Both need OpenCV 4.8 or newer in the studio's Python (`pip install opencv-python-headless`; Ubuntu 22.04's 4.5.4
+cannot load the models) and, in `firmware/faces/`, `face_detection_yunet_2023mar.onnx` and
+`face_recognition_sface_2021dec.onnx` from OpenCV's model zoo. With them, collecting also refuses a frame with no
+face in it or a face under 32 px wide. Without them the studio prints `faces: no face check` once, collecting keeps
+every frame that passes the checks above, and Recognise says what is missing.
+
+Tested 2026-12-04 with OpenCV 5.1.0: the routes over HTTP against the mock studio; two public photos of two people
+enrolled, both named in a third photo of them together (0.77, 0.95), two strangers refused (0.12, 0.22); the page's
+collecting and recognising sequences in a simulated page. The shared way, on this computer with a stand-in for the
+duck's camera (14 of the collected pictures as NV12 frames, through the agent's own `Pipe` and `duck_faces.py`): the
+same person and box as the computer-only way, score 0.94 to 0.99 against 1.00 for the identical picture (the
+cut-out's JPEG). Not yet tested: the shared way on the duck itself, and the page in a browser with these changes.
+
+### Greeting by name
+
+Faces window, **Greet**: the duck says hello, aloud and by name, to somebody it knows who comes into sight
+("Good evening, Alex. Welcome back."), after its own greeting sound. It uses the shared recognition above: the duck
+looks twice a second (`duck_faces.py`), this computer names the faces and decides (`studio.py` `greet`, `_greet`).
+A name counts when 3 of the last 5 looks agree, so one false match greets nobody; the same person is greeted again
+only after two minutes out of sight (`GREET_AFTER`), and not in the middle of a conversation. Switching Greet off
+and on forgets who was greeted. While it is on, the conversation's model is told who is in front of the duck. The
+studio must be running; the duck's camera and face finder then run all the time, on a board that idles hot.
+
+Tested 2026-12-05 with scripted sightings on the desktop: no greeting for nobody, a stranger, or a single-look
+match; one greeting when a known person stays; none while they stay; "welcome back" after the absence; two people
+greeted in turn; none in mid-conversation. Not yet tested on the duck.
+
+### Wake word: "Hey Daisy"
+
+The duck listens for its phrase by itself; understanding what is said after it is the computer's job (not built yet).
+
+| where | file | what it does |
+|---|---|---|
+| duck | `duck_ears.py`, a child of the agent | the one reader of the microphone: level and waveform for the Mic window, a streaming keyword spotter (sherpa-onnx, k2's 3.3 M-parameter English zipformer; the phrase is given as text, nothing is trained), and after the phrase a recording of the request |
+| duck | the agent: `POST /hear/1`, `/hear/0`, `GET /clip` | listening on or off, remembered across restarts; the last request as a WAV file |
+| computer | `voice_setup.sh [host]`, once per duck | downloads the model (17 MB, into `firmware/voice/`, not in git), sends the duck its four files and installs the engine in `~/microduck/voice/lib` with pip |
+
+**Gain** in the Mic window is the microphone amplifier in the duck's audio chip, 0 to 59.5 dB, set at once and
+remembered by the duck (`~/microduck/voice/mic_db`; the agent's `POST /micgain/<dB>`). The agent now starts at
+32 dB where the chip's set-up had 20 dB, at which a voice had to be right at the duck. More gain brings the room
+up with the voice: what counts is how far speech stands above the quiet in the level readout (10 dB or more), and
+that a close voice does not distort. With the kernel's codec driver it is the mixer control "PGA Capture Volume";
+without it, registers 15 and 16. Tested 2026-12-05 against stand-ins for both; not yet on the duck.
+
+In the studio: Mic window, **Wake word**. The button turns green with the phrase, red while the duck records what
+follows, and ▶ plays the last recording back. A request is kept from 1.5 s before the phrase until 0.9 s of quiet
+(10 s at most) as `~/microduck/voice/heard.wav`, 16 kHz mono. Another phrase: its word pieces in
+`~/microduck/voice/keywords.txt` on the duck (the model's `bpe.model` and sentencepiece give them).
+
+Tested 2026-12-04 on the desktop only, with synthetic speech (`docs/wake_word_results.json`): 103 of 108 spoken
+phrases caught and none of 218 near misses ("Hey David", "lazy dog", "daisies", "Hey Siri") taken for it, across
+three voices, three speeds, quiet and noisy; `duck_ears.py` on a 34 s synthetic microphone recording heard 3 of 3
+and kept the three requests. Not yet tested: on the duck, with its microphone, with a real voice, or the page in
+a browser. Listening took 1.1 % of a desktop core; on the duck `voice_setup.sh` prints the share it measures.
+
+### The duck's speaking voice
+
+`duck_talk.py`, on the computer: a text becomes speech, shaped. The default (back to it on 2026-12-05) is Daisy,
+the duck voice: Piper's voice "amy" with **Pitch** 1.45 (played faster: higher, a smaller mouth), **Rasp** 0.5
+(loudness chopped about 70 times a second), **Beak** 0.3 (the band a quack is loudest in raised, the low end
+removed) and the duck's own quack before or after a sentence now and then (**Quacks** 0.35). The calm assistant
+tried in between is still on the controls: voice "alan", pitch 1, rasp 0, beak 0, **Sheen** 0.4 (the voice faintly
+doubled a few milliseconds later, a small bright room, a little more presence), quacks 0.15. Either way it is a
+stock synthetic voice shaped by these steps: not made from, and not imitating, any recording of a character or an
+actor.
+
+In the studio: Speaker window. Type a text; **Say** plays it on the duck (the agent's `POST /speak`: the speech made
+here, the quacks from the duck's own bank), **▶** on this computer. The voice and the six sliders are remembered
+(`firmware/voice/talk.json`) and are what the duck will answer with later. While the duck speaks its ears do not
+listen. From a terminal: `python firmware/duck_talk.py "Hello, I am Daisy." out.wav --pitch 1.6`.
+
+**Volume** at the top of the Speaker window, 0 to 100, is how loud everything the duck plays is (its own sounds,
+the animations', what it says); the duck remembers it (`~/microduck/volume`, the agent's `POST /volume/<n>`) and
+quacks at the new level when it is moved. It scales the samples before they reach the sound card, with the square
+of the setting: 100 is the card's full scale, 70 (the default) half of it, which is what the duck always played at.
+Tested 2026-12-05 on the scaling alone; not yet on the duck.
+
+The beak moves with the words: while the agent plays a speech it opens the beak's servo (34) as far as the sound
+is loud at that moment, 25 times a second, up to the animations' 0.42 rad, shut between words and at the end, and
+leaves the servo as it found it (held or limp). Only that servo, inside its calibrated range; not without a
+calibration, in Run mode, during a calibration, or while an animation has the head. Tested 2026-12-05 against a
+simulated servo (a 3.4 s sentence: 90 moves, opening 0 to 0.42 rad, shut 24 % of the time, following the loudness
+with a correlation of 0.72); not yet on the duck.
+
+Needs `piper-tts`, numpy and scipy in the studio's Python; the voice (`en_US-amy-medium`, 64 MB) is fetched into
+`firmware/voice/` on first use.
+
+The assistant voice, with and without sheen, deeper, and with quacks: one three-sentence text, heard word for
+word by a small speech recogniser (Whisper tiny) in all six variants. The first duck voice, six sentences, the
+same recogniser as the listener:
+
+| setting | pitch, rasp, beak | voice pitch | words understood |
+|---|---|---|---|
+| ordinary voice | 1.0, 0, 0 | 202 Hz | 53 of 56 |
+| gentle | 1.3, 0.3, 0.4 | 260 Hz | 50 of 56 |
+| default until 2026-12-04 | 1.45, 0.5, 0.6 | 294 Hz | 49 of 56 |
+| **default** (less beak, chosen by ear) | 1.45, 0.5, 0.3 | not measured | not measured |
+| strong | 1.7, 0.8, 0.9 | 340 Hz | 22 of 56 |
+| extreme | 2.0, 1.0, 1.0 | 408 Hz | 7 of 56 |
+
+A 4.3 s answer took 1.8 s to make (the first one loads the voice) and is 365 kB on its way to the duck. Not yet
+tested: by ear, on the duck's speaker, or the sliders in a browser. People follow a distorted voice better than a
+small recogniser does, so the table is a floor, not a verdict on how it sounds.
+
+### Conversation
+
+Say "Hey Daisy, what time is it?" and the duck answers. Each part runs where it fits:
+
+| step | where | file |
+|---|---|---|
+| wake word, recording the request | duck | `duck_ears.py` |
+| speech to text (Whisper base.en, sherpa-onnx, on the processor) | computer | `duck_chat.py` `listen` |
+| the answer (a model served by Ollama at 127.0.0.1:11434) | computer | `duck_chat.py` `think` |
+| the answer in the duck's voice | computer, played on the duck | `duck_talk.py`, the agent's `POST /speak` |
+| the loop that joins them | computer | `studio.py` `chat`, `_chat`, `_answer` |
+
+In the studio: Mic window, **Conversation**. The button shows where it is (listening, hearing, understanding,
+thinking, speaking, go on), the lines under it what was said, and the field below asks in writing instead of
+aloud. It switches the wake word on. The request is recorded after "Hey Daisy", in one breath or after a pause
+(the duck waits five seconds, silently), and the duck coos when it has it. The phrase is cut from the recording
+where a pause follows it, and dropped from the words otherwise. After each answer the duck listens on for six
+seconds (`GO_ON`): a further question needs no "Hey Daisy"; with nothing said it goes back to waiting for the
+phrase. In that time one word alone, or what Whisper writes for noise, is ignored without a sound. While the duck
+speaks it does not listen. The model only talks: nothing it says moves the duck.
+
+Needs on the computer: Ollama with a model pulled (`ollama pull llama3.2`), and `sherpa-onnx` and `piper-tts` in
+the studio's Python. Whisper (200 MB) is fetched into `firmware/voice/` on first use. Optional
+`firmware/voice/chat.json`: `{"model": ..., "stt": "small.en", "system": "who the duck is", "owner": "Alex",
+"people": {"Alex": "a man: address him as Alex or sir"}}`. The model is told not to guess whether somebody is
+a man or a woman and to use a name instead of "sir" or "ma'am" unless `people` says what suits them; it is told
+about the people the duck sees when Greet is on, and about the owner otherwise.
+`python firmware/duck_chat.py "Who are you?"` checks Ollama on its own.
+
+Works on the duck with a real voice and an Ollama model since 2026-12-05, spoken from close to it. The version
+with the phrase cut off and the six seconds of listening on is tested on the desktop only, with synthetic speech fed
+in at real speed: eight of eight requests understood word for word over two sets of sentences (after the phrase
+with a pause, in one breath, after the phrase alone, and without the phrase after an answer), nothing recorded
+for speech once the six seconds were over, and noise in those six seconds answered with silence.
+Earlier, 2026-12-04, with stand-ins (synthetic speech, a stand-in duck, a stand-in Ollama): the ears on
+four scripted cases (one breath; phrase, pause, request; phrase and nothing; a short request); Whisper word for
+word on four of five requests in 0.1 to 0.6 s (the name once as "Desi", which the request still drops); three
+spoken exchanges and one written through the whole loop, with the earlier exchanges passed on to the model; a
+model's markdown, emojis and hidden reasoning removed before speaking; Ollama absent reported in the log.
+
 ### Setting up a freshly flashed duck
 
 For the JoyandAI first-version image on a Radxa Zero 3W with the Zero Robot HAT (logins `radxa`/`radxa`,

@@ -76,7 +76,7 @@ def online(limit=240):
 
 
 def ssh(cmd, timeout=20):
-    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "microduck", cmd],
+    return subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "daisy", cmd],
                           capture_output=True, text=True, timeout=timeout)
 
 

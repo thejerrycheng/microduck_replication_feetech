@@ -1,0 +1,17 @@
+{
+ "when": "2026-12-04",
+ "where": "desktop, sherpa-onnx 2.0.3, int8 model sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, 1 thread",
+ "phrase": "HEY DAISY",
+ "audio": "synthetic: Piper voices en_US-amy-low, en_US-ryan-low, en_GB-alan-low at speeds 0.85 / 1.0 / 1.25, each clean, at 15 % volume with noise, and at 5 % volume with noise; plus the model's two real test recordings. No real voice and not the duck's microphone.",
+ "said": ["Hey Daisy.", "Hey Daisy, what time is it?", "Hey Daisy! Can you dance for me?", "So I was thinking. Hey Daisy, come here."],
+ "near_misses": ["Hey David, what is for dinner tonight?", "The days are easy when the sun is out.", "Hey, lazy dog, get off the sofa.", "Maybe I will see you today, Stacy.", "They say he is crazy about daisies in the garden.", "Hey Siri, play some music.", "Okay, that is a heavy day, see you.", "Hey baby, hey lady, hey Macy."],
+ "settings": [
+  {"threshold": 0.25, "score": 1.0, "caught": 100, "of": 108, "false": 0, "of_near_misses": 218},
+  {"threshold": 0.2, "score": 1.5, "caught": 103, "of": 108, "false": 0, "of_near_misses": 218, "chosen": true},
+  {"threshold": 0.15, "score": 2.0, "caught": 102, "of": 108, "false": 1, "of_near_misses": 218},
+  {"threshold": 0.1, "score": 2.0, "caught": 102, "of": 108, "false": 2, "of_near_misses": 218},
+  {"threshold": 0.1, "score": 3.0, "caught": 97, "of": 108, "false": 3, "of_near_misses": 218}
+ ],
+ "cpu": "1.1 % of real time on one desktop core",
+ "ears": "duck_ears.py on a 34.5 s synthetic microphone recording (quiet, noisy, DC offset): 3 of 3 wake phrases heard, 0 of 2 near misses, requests of 3.3 s, 9.3 s and 1.9 s kept"
+}

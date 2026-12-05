@@ -1,0 +1,150 @@
+{
+ "when": "2026-12-04 22:32",
+ "host": "daisy",
+ "machine": "aarch64",
+ "board": "Radxa ZERO 3",
+ "cores": 4,
+ "python": "3.13.5",
+ "numpy": "2.2.4",
+ "opencv": "5.1.0",
+ "governor": "ondemand",
+ "max_mhz": 1800,
+ "load": "0.82 0.57 0.25",
+ "temp_start": 71.1,
+ "pilot": false,
+ "pictures": {
+  "person_1": 42
+ },
+ "enrol_s": 7.5,
+ "check": {
+  "person_1": {
+   "own_min": 0.6,
+   "own_median": 0.82,
+   "missed": 0,
+   "others_max": null,
+   "face_px": [
+    31,
+    106
+   ]
+  }
+ },
+ "steps": {
+  "1": {
+   "find": [
+    72.7,
+    75.1
+   ],
+   "find_big": [
+    259.8,
+    263.2
+   ],
+   "print": [
+    347.8,
+    359.8
+   ],
+   "frame": [
+    422.6,
+    427.1
+   ]
+  },
+  "2": {
+   "find": [
+    44.6,
+    47.0
+   ],
+   "find_big": [
+    159.1,
+    160.7
+   ],
+   "print": [
+    214.9,
+    228.8
+   ],
+   "frame": [
+    255.6,
+    275.8
+   ]
+  },
+  "3": {
+   "find": [
+    44.9,
+    46.3
+   ],
+   "find_big": [
+    151.5,
+    157.9
+   ],
+   "print": [
+    194.0,
+    201.7
+   ],
+   "frame": [
+    257.0,
+    266.3
+   ]
+  },
+  "4": {
+   "find": [
+    46.3,
+    50.3
+   ],
+   "find_big": [
+    159.0,
+    167.9
+   ],
+   "print": [
+    237.1,
+    246.2
+   ],
+   "frame": [
+    314.3,
+    331.7
+   ]
+  }
+ },
+ "match_us": {
+  "42": 71.4,
+  "966": 552.6
+ },
+ "control": {
+  "0": {
+   "ticks": 401,
+   "late": 0,
+   "work_ms": 9.81,
+   "worst_ms": 12.7,
+   "faces_per_s": 0.0
+  },
+  "1": {
+   "ticks": 400,
+   "late": 3,
+   "work_ms": 13.77,
+   "worst_ms": 23.9,
+   "faces_per_s": 2.2
+  },
+  "2": {
+   "ticks": 237,
+   "late": 231,
+   "work_ms": 33.76,
+   "worst_ms": 57.0,
+   "faces_per_s": 2.1
+  },
+  "3": {
+   "ticks": 147,
+   "late": 147,
+   "work_ms": 51.78,
+   "worst_ms": 103.2,
+   "faces_per_s": 2.1
+  }
+ },
+ "camera": {
+  "frames": 12,
+  "new": 12,
+  "per_s": 1.4,
+  "new_per_s": 1.4,
+  "faces": 12,
+  "who": {
+   "person_1": 12
+  }
+ },
+ "temp_end": 85.0
+}

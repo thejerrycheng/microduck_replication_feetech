@@ -46,6 +46,9 @@ W, H = 320, 240                     # camera frame the studio is sent
 PORT = 8771
 IDLE = 3.0                          # s without a request before the camera / microphone is released
 STALL = 30.0                        # s a reader may give nothing while asked before it is started afresh
+CAM_STALL = 6.0                     # the same for the camera: frames come many times a second, the first within ~3 s
+AE_TARGET, AE_EVERY = 105, 0.5      # auto-exposure: the mean brightness (0..255) it aims for; s between steps
+AE_LINES = 2400                     # longest exposure, in sensor lines: an IMX219 frame is 2464 lines + 36 of blanking
 UNIT = """[Unit]
 Description=Duck hardware bridge: the one owner of the camera, microphone, speaker, ToF and servo bus
 
@@ -72,9 +75,47 @@ BANK = HOME + "/sounds"
 CALIBRATION = ("/data" if os.path.ismount("/data") else HOME) + "/calibration.json"
 ANIM = ("/data" if os.path.ismount("/data") else HOME) + "/animations"     # the emotion clips (anim_pack.py)
 POLICIES = ("/data" if os.path.ismount("/data") else HOME) + "/policies.npz"     # the policy pack (policy_pack.py)
+VOLUME = 70                         # the speaker, 0 to 100, unless ~/microduck/volume says otherwise. The loudness goes with its
+                                    # square: 100 is all the sound card takes, 70 is half of that (-6 dB, what it always was)
+MOUTH = (0.42, 25, 0.10)            # the beak while the duck speaks: rad fully open (as the animations'), moves a second, and the
+                                    # s the sound card is behind the samples handed to it
+MIC_DB = 32.0                       # microphone amplifier (the codec's PGA) unless voice/mic_db says otherwise: 0 to 59.5 dB. Pollen's
+                                    # set-up and CODEC_SETUP use 20 dB, at which a voice had to be right at the duck to be heard
+HEARD_SOUND = "coo"                 # the duck's "got it" when a request has been recorded
+VOICE = HOME + "/voice"              # the wake word: its engine and model (voice_setup.sh), what was last heard, and "on"
 RUNS = ("/data" if os.path.ismount("/data") else HOME) + "/runs"     # every policy run, tick by tick (run_log.py)
 RUNTIME = ("robotd", "tofd")        # the duck's own services that hold the servo bus and the ToF ranger
 UART = "/dev/ttyS2"                 # the servo bus on a Radxa Zero 3W (UART2 on the 40-pin header)
+
+
+def _kernel_codec():
+    """True when the kernel's own driver runs the codec and offers it as the ALSA card "aic3104" (a clean Armbian
+    install with the tlv320aic3x driver). The driver then owns the chip: its registers are not ours to write, and
+    the audio is on that card rather than on the plain I2S one."""
+    try:
+        return "aic3104" in open("/proc/asound/cards").read()
+    except OSError:
+        return False
+
+
+def _pcm():
+    """The ALSA device for the microphone and speaker: the kernel's codec card if there is one, else the I2S card."""
+    return "plughw:aic3104" if _kernel_codec() else "hw:0,0"
+
+
+def _v4l2(*args):
+    return subprocess.run(["v4l2-ctl", "-d", "/dev/video0", *args], capture_output=True, text=True, timeout=4).stdout
+
+
+def _cam_ctrls():
+    """The camera's integer controls, {name: (value, min, max)}, from `v4l2-ctl --list-ctrls`."""
+    out = {}
+    for line in _v4l2("--list-ctrls").splitlines():
+        f = line.split()
+        if len(f) > 3 and f[2] == "(int)":
+            kv = dict(x.split("=", 1) for x in f[4:] if "=" in x)
+            out[f[0]] = (int(kv["value"]), int(kv["min"]), int(kv["max"]))
+    return out
 
 
 def _i2c(bus, addr, reg=None):
@@ -96,28 +137,36 @@ def _i2c(bus, addr, reg=None):
 
 class Pipe:
     """A child process whose stdout is cut into fixed-size records (or lines, with size None); keeps the newest.
-    Starts on the first `get`, stops after IDLE seconds with nobody asking."""
+    Starts on the first `get`, stops after IDLE seconds with nobody asking. A child that is alive but gives nothing
+    for `stall` seconds (a device that went away, a camera stream that stopped) is ended too, and its last record
+    dropped, so a stale one is never handed out as new; the next `get` starts it afresh."""
 
-    def __init__(self, cmd, size):
-        self.cmd, self.size, self.last, self.asked, self.proc, self.got = cmd, size, None, 0.0, None, 0.0
+    def __init__(self, cmd, size, stall=STALL):
+        self.cmd, self.size, self.stall, self.last, self.asked, self.proc, self.got = cmd, size, stall, None, 0.0, None, 0.0
 
     def get(self):
         self.asked = time.time()
-        proc = self.proc
-        if proc is None:
+        if self.proc is None:
             self.got = self.asked
-            self.proc = subprocess.Popen(self.cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.proc = subprocess.Popen(self.cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
             threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
-        elif self.asked - self.got > STALL:      # alive but silent (a device that went away): end it; the next
-            proc.kill()                          # call starts a new one
         return self.last
 
     def _read(self, proc):
-        while time.time() - self.asked < IDLE:
-            rec = proc.stdout.read(self.size) if self.size else proc.stdout.readline()
-            if len(rec) < (self.size or 1):
+        fd, buf = proc.stdout.fileno(), bytearray()
+        while time.time() - self.asked < IDLE and time.time() - self.got < self.stall:
+            if not select.select([fd], [], [], 0.25)[0]:      # never block in the read: a silent child must not keep
+                continue                                     # this loop from seeing that nobody asks any more
+            part = os.read(fd, 1 << 17)
+            if not part:
                 break
-            self.last, self.got = rec, time.time()
+            buf += part
+            while True:
+                n = self.size or buf.find(b"\n") + 1
+                if not n or len(buf) < n:
+                    break
+                self.last, self.got = bytes(buf[:n]), time.time()
+                del buf[:n]
         proc.kill()
         proc.wait()
         self.proc = self.last = None
@@ -415,9 +464,9 @@ class Player:
         import audioop
         pcm = audioop.ulaw2lin(open(f"{ANIM}/{name}", "rb").read(), 2)
         pcm = audioop.ratecv(pcm, 2, 1, rate, RATE, None)[0]
-        pcm = audioop.tostereo(audioop.mul(audioop.lin2lin(pcm, 2, 4), 4, 0.5), 4, 1, 1)
+        pcm = audioop.tostereo(audioop.mul(audioop.lin2lin(pcm, 2, 4), 4, self.duck._gain()), 4, 1, 1)
         self.duck.sound = self.duck.codec()
-        p = subprocess.Popen(["aplay", "-q", "-D", "hw:0,0", "-f", "S32_LE", "-r", str(RATE), "-c", "2", "-t", "raw"],
+        p = subprocess.Popen(["aplay", "-q", "-D", _pcm(), "-f", "S32_LE", "-r", str(RATE), "-c", "2", "-t", "raw"],
                              stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
         def feed():
@@ -773,6 +822,8 @@ class Sensors:
 
     def codec(self):
         """Program the audio codec. True if it is there. Safe to repeat: no reset, the same values again."""
+        if _kernel_codec():
+            return True                          # the kernel driver has set it up (levels: aic3104-init.sh)
         try:
             fd = os.open(f"/dev/i2c-{CODEC[0]}", os.O_RDWR)
         except OSError:
@@ -781,6 +832,9 @@ class Sensors:
             fcntl.ioctl(fd, 0x0703, CODEC[1])
             for reg, value in CODEC_SETUP:
                 os.write(fd, bytes([reg, value]))
+            gain = getattr(self, "gain", None)   # the microphone amplifier, 0.5 dB a step, as last set (`mic_gain`)
+            for reg in (15, 16):
+                os.write(fd, bytes([reg, round(2 * (MIC_DB if gain is None else gain)) & 0x7F]))
             return True
         except OSError:
             return False
@@ -792,15 +846,26 @@ class Sensors:
         if not os.path.exists(once) and os.path.isdir(os.path.dirname(once)):
             open(once, "w").close()              # first start since boot: take the devices from the runtime
             subprocess.run(["sudo", "-n", "/usr/bin/systemctl", "stop", *RUNTIME], capture_output=True, timeout=40)
+        self.gain = None
         self.sound = self.codec()
+        try:
+            self.mic_gain()                      # the microphone amplifier as last set
+        except Exception as e:
+            print("microphone gain:", e, flush=True)
         self.player = Player(self)
         self.drive = Drive(self)
         threading.Thread(target=self._bank, daemon=True).start()
         self.cam = Pipe(["v4l2-ctl", "-d", "/dev/video0", f"--set-fmt-video=width={W},height={H},pixelformat=NV12",
-                         "--stream-mmap=3", "--stream-to=-"], W * H * 3 // 2)
+                         "--stream-mmap=3", "--stream-to=-"], W * H * 3 // 2, stall=CAM_STALL)
+        self.look = Pipe(["python3", "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)), "duck_faces.py"), str(PORT)], None)
         self.eye = None                      # the ToF reader, once a sensor has been seen
-        self.ear = Pipe(["arecord", "-q", "-D", "hw:0,0", "-f", "S32_LE", "-r", str(RATE), "-c", "2", "-t", "raw"],
-                        CHUNK * 8)
+        self.exposed, self.exposed_at, self.exposing = None, 0.0, threading.Lock()      # auto-exposure: see _expose
+        self.ear = Pipe(["python3", "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)), "duck_ears.py")], None)
+        self.hearing, self.listener = False, threading.Thread()
+        if os.path.exists(VOICE + "/speaking"):          # left by an agent that stopped in mid-sentence
+            os.remove(VOICE + "/speaking")
+        if os.path.exists(VOICE + "/on"):    # it was listening for the wake word when it last stopped
+            self.hear(True)
 
     def status(self):
         buses = [int(p.rsplit("-", 1)[1]) for p in glob.glob("/dev/i2c-*")]
@@ -827,24 +892,126 @@ class Sensors:
             speaker=dict(ok=self.sound, note="" if self.sound else "no codec on I2C3"),
             servos=dict(ok=bus, note="" if bus else held if mode == "run" else
                         f"no permission for {UART}: sudo usermod -aG dialout $USER, then reboot"),
-            volts=self.volts() if bus else None, host=os.uname().nodename, load=os.getloadavg()[0],
+            volume=self.volume(), volts=self.volts() if bus else None, host=os.uname().nodename, load=os.getloadavg()[0],
             temp=int(open("/sys/class/thermal/thermal_zone0/temp").read()) / 1000)
 
     def camera(self):
         """Newest frame, NV12, W x H; None until the first one arrives."""
-        return self.cam.get()
+        frame = self.cam.get()
+        if frame and frame is not self.exposed and time.time() - self.exposed_at > AE_EVERY and self.exposing.acquire(False):
+            self.exposed, self.exposed_at = frame, time.time()
+            threading.Thread(target=self._expose, args=(frame,), daemon=True).start()
+        return frame
+
+    def faces(self):
+        """The faces in the camera's picture, each cut out for the studio to name (duck_faces.py, a child process that
+        runs only while this is asked for); None until its first look."""
+        line = self.look.get()
+        return json.loads(line) if line else None
+
+    def _expose(self, frame):
+        """Auto-exposure, one step: bring the picture's mean brightness to AE_TARGET by scaling the sensor's
+        exposure x analogue gain. Nothing else does it here: v4l2-ctl only reads frames, and on a duck where
+        Rockchip's 3A server does not drive this sensor the exposure stays where the driver left it (measured on
+        daisy, Armbian: 158 lines at gain x1, a nearly black picture indoors). Exposure time is raised first, gain
+        only once that is at its ceiling (gain adds noise); lowered in the reverse order."""
+        try:
+            now = _cam_ctrls()
+            (e, e0, e1), (g, g0, g1) = now["exposure"], now["analogue_gain"]
+            e1 = min(e1, AE_LINES)
+            luma = frame[:W * H:7]
+            mean = sum(luma) / len(luma)
+            want = AE_TARGET / max(mean, 4.0)
+            if abs(want - 1) < 0.15:                     # close enough: leave it, or the picture breathes
+                return
+            if mean > 235:                               # clipped: the mean no longer says by how much, so step down hard
+                want = 0.4
+            total = max(e, 1) * g * min(max(want ** 0.8, 0.4), 2.5)      # damped, bounded: a change shows 2-3 frames late
+            ne = int(min(max(total / g0, max(e0, 4)), e1))
+            ng = int(min(max(total / ne, g0), g1))
+            if (ne, ng) != (e, g):
+                _v4l2("--set-ctrl", f"exposure={ne},analogue_gain={ng}")
+        except Exception:
+            pass                                         # no such controls on this camera: the picture stays as it is
+        finally:
+            self.exposing.release()
 
     def mic(self):
-        """{level: RMS in dBFS, wave: 64 samples -1..1, live: the line carries data}, or None until audio arrives."""
-        rec = self.ear.get()
-        if rec is None:
+        """{level: RMS in dBFS, wave: 64 samples -1..1, live: the line carries data, hear: the wake word's state},
+        or None until audio arrives. From duck_ears.py, the one reader of the microphone."""
+        line = self.ear.get()
+        if line is None:
             return None
-        s = array.array("i", rec)[1::2]                     # right channel: the microphone is on MIC3R
-        mean = sum(s) / len(s)
-        rms = math.sqrt(sum((x - mean) ** 2 for x in s) / len(s)) / 2 ** 31
-        step = len(s) // 64
-        return dict(level=round(20 * math.log10(max(rms, 1e-9)), 1), live=len(set(s[:2000])) > 8,
-                    wave=[round((s[i * step] - mean) / 2 ** 31, 4) for i in range(64)])
+        out = json.loads(line)
+        out["hear"]["on"] = self.hearing
+        out["gain"] = self.gain
+        return out
+
+    def mic_gain(self, db=None):
+        """The microphone amplifier in the codec (its PGA), dB: set it (0 to 59.5, remembered in voice/mic_db) or,
+        with None, apply what was remembered, MIC_DB if nothing was. Returns dict(db: what the codec now has or None
+        if it cannot be read, note)."""
+        try:
+            want = float(open(VOICE + "/mic_db").read()) if db is None else float(db)
+        except (OSError, ValueError):
+            want = MIC_DB
+        want = min(59.5, max(0.0, round(want * 2) / 2))
+        if db is not None:
+            os.makedirs(VOICE, exist_ok=True)
+            with open(VOICE + "/mic_db", "w") as f:
+                f.write(str(want))
+        self.gain, note = want, ""
+        if _kernel_codec():                      # the kernel's driver owns the chip: its mixer control, both channels
+            step = round(want * 2)
+            r = subprocess.run(["amixer", "-c", "aic3104", "cset", "name=PGA Capture Volume", f"{step},{step}"], capture_output=True, text=True, timeout=5)
+            got = [l for l in r.stdout.splitlines() if ": values=" in l]
+            if r.returncode or not got:
+                names = subprocess.run(["amixer", "-c", "aic3104", "controls"], capture_output=True, text=True, timeout=5).stdout
+                self.gain, note = None, "no control 'PGA Capture Volume' on the card; capture controls: " + "; ".join(
+                    l.split("name=")[-1] for l in names.splitlines() if "Capture" in l or "PGA" in l or "Mic" in l)[:300]
+            else:
+                self.gain = int(got[0].split("=")[1].split(",")[-1]) / 2
+        else:
+            self.sound = self.codec()            # writes the registers, this gain among them
+            if not self.sound:
+                self.gain, note = None, "no codec on I2C3"
+        return dict(db=self.gain, note=note)
+
+    def hear(self, on):
+        """Listen for the wake word from now on (or stop): remembered across restarts. While on, the ears are kept
+        running whether or not anybody looks at the microphone."""
+        self.hearing = bool(on)
+        os.makedirs(VOICE, exist_ok=True)
+        if self.hearing:
+            open(VOICE + "/on", "w").close()
+            if not self.listener.is_alive():
+                self.listener = threading.Thread(target=self._listen, daemon=True)
+                self.listener.start()
+        elif os.path.exists(VOICE + "/on"):
+            os.remove(VOICE + "/on")
+        return self.hearing
+
+    def _listen(self):
+        """Keeps the ears running while the wake word is on, and coos when a request has been recorded."""
+        seen = None
+        while self.hearing:
+            line = self.ear.get()
+            if line:
+                h = json.loads(line)["hear"]
+                if seen is not None and h["clip"] > seen:
+                    try:                         # no speaker, a sound not rendered yet: the wake word still works
+                        print("request recorded: played", self.say(HEARD_SOUND), flush=True)
+                    except Exception as e:
+                        print("wake word: no sound:", repr(e), flush=True)
+                seen = h["clip"]
+            time.sleep(0.1)
+
+    def clip(self):
+        """What was said after the last wake word: a WAV file's bytes (16 kHz mono), or None."""
+        try:
+            return open(VOICE + "/heard.wav", "rb").read()
+        except OSError:
+            return None
 
     def tof_kind(self):
         """Which ranger answers at 0x29 on I2C3: "vl53l5cx", "vl53l8cx" or None. Not to be called while it ranges:
@@ -935,11 +1102,134 @@ class Sensors:
         name = random.choice(files)
         with wave.open(name) as f:
             mono = array.array("h", f.readframes(f.getnframes()))
-        pcm = array.array("i", (v << 15 for s in mono for v in (s, s)))       # 16-bit mono -> 32-bit stereo, -6 dB
         self.sound = self.codec()
-        subprocess.run(["aplay", "-q", "-D", "hw:0,0", "-f", "S32_LE", "-r", str(RATE), "-c", "2", "-t", "raw"],
-                       input=pcm.tobytes(), timeout=8, stderr=subprocess.DEVNULL)
+        subprocess.run(["aplay", "-q", "-D", _pcm(), "-f", "S32_LE", "-r", str(RATE), "-c", "2", "-t", "raw"],
+                       input=self._loud(mono), timeout=8, stderr=subprocess.DEVNULL)
         return os.path.basename(name)
+
+    def volume(self, v=None):
+        """The speaker's volume, 0 to 100: set it (remembered in ~/microduck/volume) or read it. Every sound the duck
+        makes goes through it: its own sounds, the animations', what it says."""
+        if v is not None:
+            self.vol = int(min(100, max(0, round(float(v)))))
+            os.makedirs(HOME, exist_ok=True)
+            with open(HOME + "/volume", "w") as f:
+                f.write(str(self.vol))
+        elif getattr(self, "vol", None) is None:
+            try:
+                self.vol = int(min(100, max(0, int(open(HOME + "/volume").read()))))
+            except (OSError, ValueError):
+                self.vol = VOLUME
+        return self.vol
+
+    def _gain(self):
+        """The share of the sound card's full scale a full-scale sample is played at: (volume / 100) squared."""
+        return (self.volume() / 100) ** 2
+
+    def _loud(self, mono):
+        """16-bit mono samples (an array "h") as the sound card's 32-bit stereo, at the volume set."""
+        k = round(65536 * self._gain())
+        try:
+            import numpy as np
+            return np.repeat(np.clip(np.frombuffer(mono.tobytes(), "<i2").astype("<i8") * k, -2 ** 31, 2 ** 31 - 1).astype("<i4"), 2).tobytes()
+        except ImportError:
+            return array.array("i", (v for s in mono for v in (s * k,) * 2)).tobytes()
+
+    def speak(self, items):
+        """Say what the computer made (duck_talk.py): `items` in order, each {"pcm": base64 of 16-bit mono 48 kHz
+        samples} or {"tag": one of the duck's own sounds}. Returns its length in seconds at once and plays on; a new
+        one cuts off the one before. While it plays the ears do not listen (the file voice/speaking): the duck
+        would hear itself. An item {"listen": seconds} is not played: for that long afterwards the ears take a
+        request without the wake word."""
+        import base64
+        mono, gap, listen = array.array("h"), array.array("h", bytes(2 * int(0.12 * RATE))), 0.0
+        for it in items:
+            if "listen" in it:                   # afterwards a request needs no wake word, for this many seconds
+                listen = min(30.0, float(it["listen"]))
+                continue
+            if "pcm" in it:
+                mono += array.array("h", base64.b64decode(it["pcm"])[:2 * RATE * 60]) + gap
+                continue
+            tag = str(it.get("tag", "chirp"))
+            files = sorted(glob.glob(f"{BANK}/{tag}/{tag}_?.wav")) if tag.isalpha() else []
+            if files:
+                with wave.open(random.choice(files)) as f:
+                    mono += array.array("h", f.readframes(f.getnframes())) + gap
+        pcm = self._loud(mono)
+        old = getattr(self, "talking", None)
+        if old and old.poll() is None:
+            old.kill()
+        if os.path.exists(VOICE + "/follow"):
+            os.remove(VOICE + "/follow")
+        self.sound = self.codec()
+        os.makedirs(VOICE, exist_ok=True)
+        p = self.talking = subprocess.Popen(["aplay", "-q", "-D", _pcm(), "-f", "S32_LE", "-r", str(RATE), "-c", "2", "-t", "raw"],
+                                            stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+        def run():
+            open(VOICE + "/speaking", "w").close()
+            threading.Thread(target=self._mouth, args=(mono, p), daemon=True).start()
+            try:
+                p.communicate(pcm, timeout=len(mono) / RATE + 5)
+            except Exception:
+                p.kill()
+            time.sleep(0.3)                      # the room's echo of the last word
+            if self.talking is p and os.path.exists(VOICE + "/speaking"):
+                if listen:                       # the ears read this as the speaking ends (duck_ears.py)
+                    with open(VOICE + "/follow", "w") as f:
+                        f.write(str(listen))
+                os.remove(VOICE + "/speaking")
+        threading.Thread(target=run, daemon=True).start()
+        return round(len(mono) / RATE, 2)
+
+    def _mouth(self, mono, playing):
+        """Move the beak with what is being said: open as far as the sound is loud, MOUTH[1] times a second, closed
+        again at the end. `mono`: the 16-bit 48 kHz samples being played by the process `playing`. Only the beak's
+        servo (34) is touched, inside its calibrated range, and it is left as it was found (held or limp). Nothing
+        moves without a calibration, in Run mode, during a calibration, or while an animation has the head."""
+        try:
+            import numpy as np
+            pl = self.player
+            beak = next((j for j in (self.calibration() or {}).get("joints", []) if j["id"] == 34), None)
+            if beak is None or self.mode() != "setup" or getattr(self, "cal_on", False) or not pl.lock.acquire(False):
+                return
+        except Exception:
+            return
+        try:
+            opened, rate, lag = MOUTH
+            x = np.frombuffer(mono.tobytes(), "<i2").astype("float32")
+            n = RATE // rate
+            level = np.sqrt((x[:len(x) // n * n].reshape(-1, n) ** 2).mean(1)) if len(x) >= n else np.zeros(0)
+            loud = float(np.percentile(level[level > 0], 90)) if (level > 0).any() else 1.0
+            wide = np.clip(level / loud, 0.0, 1.0) ** 0.7                    # 0 shut .. 1 as open as it goes
+            wide[wide < 0.12] = 0.0                                          # the breath between words is a shut beak
+            read = lambda addr, size: pl._tx(34, 2, [addr, size], 6 + size) or pl._tx(34, 2, [addr, size], 6 + size)
+            r = read(56, 2)
+            if r is None:
+                return                                                       # no beak servo on the bus
+            here = r[5] | r[6] << 8
+            here = -(here & 0x7FFF) if here & 0x8000 else here
+            held = read(40, 1)
+            turn = round((here - beak["zero_raw"]) / 4096) * 4096            # the turn the servo is counting in (see Player._run)
+            tick = lambda a: round(beak["zero_raw"] + turn + beak["direction"] * min(beak["max_rad"], max(beak["min_rad"], a)) * 4096 / (2 * math.pi))
+            goto = lambda t: pl._sync(42, {34: bytes([(abs(t) | (0x8000 if t < 0 else 0)) & 0xFF, (abs(t) | (0x8000 if t < 0 else 0)) >> 8, 0, 0, 0, 0])})
+            goto(here)
+            pl._sync(40, {34: bytes([1])})
+            t0 = time.monotonic() + lag
+            while playing.poll() is None or time.monotonic() - t0 < len(wide) / rate:
+                i = int((time.monotonic() - t0) * rate)
+                if i >= len(wide) or pl.halt.is_set() and pl.now:           # said, or an animation has started: the head is its
+                    break
+                goto(tick(opened * float(wide[i])) if i >= 0 else here)
+                time.sleep(1 / rate)
+            goto(tick(0.0))
+            time.sleep(0.25)
+            if held is not None and not held[5]:                             # it was limp before: limp again
+                pl._sync(40, {34: bytes([0])})
+        except Exception as e:
+            print("mouth:", repr(e), flush=True)
+        finally:
+            pl.lock.release()
 
     def calibration(self):
         """The saved calibration, or None. Written only by `save_calibration`."""
@@ -969,7 +1259,7 @@ class Mock(Sensors):
     def status(self):
         ok = dict(ok=True, note="mock")
         return dict(mode=getattr(self, "_mode", "setup"), calibrating=getattr(self, "cal_on", False), anim=None,
-                    camera=ok, tof=ok, imu=ok, mic=ok, speaker=ok,
+                    camera=ok, tof=ok, imu=ok, mic=ok, speaker=ok, volume=getattr(self, "vol", VOLUME),
                     servos=dict(ok=False, note="mock"), volts=7.4, host="mock",
                     load=0.2, temp=41.0)
 
@@ -990,6 +1280,9 @@ class Mock(Sensors):
                 uv[j * W + i], uv[j * W + i + 1] = 90 + (i * 70) // W, 110 + (j * 80) // H
         return bytes(y + uv)
 
+    def faces(self):
+        return dict(error="the mock duck has no face finder")
+
     def tof(self):
         """64 distances in mm, row 0 = top, column 0 = the sensor's left: a wall at 0.9 m, a blob passing at 0.3 m."""
         t = time.time() - self.t0
@@ -1000,7 +1293,27 @@ class Mock(Sensors):
         t = time.time() - self.t0
         a = 0.05 + 0.4 * abs(math.sin(0.7 * t)) ** 3
         return dict(level=round(20 * math.log10(a / math.sqrt(2)), 1), live=True,
-                    wave=[round(a * math.sin(2 * math.pi * (i / 9 + 3 * t)), 4) for i in range(64)])
+                    wave=[round(a * math.sin(2 * math.pi * (i / 9 + 3 * t)), 4) for i in range(64)], gain=getattr(self, "gain", MIC_DB),
+                    hear=dict(ok=False, on=getattr(self, "hearing", False), note="the mock duck has no wake word", phrase="Hey Daisy", wakes=0, last=None, state="off", clip=0, clip_s=0.0, follow=False, cut=False))
+
+    def hear(self, on):
+        self.hearing = bool(on)
+        return self.hearing
+
+    def mic_gain(self, db=None):
+        self.gain = MIC_DB if db is None else min(59.5, max(0.0, round(float(db) * 2) / 2))
+        return dict(db=self.gain, note="")
+
+    def volume(self, v=None):
+        if v is not None:
+            self.vol = int(min(100, max(0, round(float(v)))))
+        return getattr(self, "vol", VOLUME)
+
+    def clip(self):
+        return None
+
+    def speak(self, items):
+        return round(sum(len(i.get("pcm", "")) * 3 / 8 / RATE + 0.12 if "pcm" in i else 0.5 for i in items if "listen" not in i), 2)
 
     def imu(self):
         """Roll and pitch, degrees."""
@@ -1030,7 +1343,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        fn = getattr(DUCK, self.path.strip("/"), None) if self.path.strip("/") in ("status", "camera", "tof", "mic", "imu", "calibration") else None
+        fn = getattr(DUCK, self.path.strip("/"), None) if self.path.strip("/") in ("status", "camera", "faces", "clip", "tof", "mic", "imu", "calibration") else None
         if self.path == "/anims" and hasattr(DUCK, "player"):
             fn = lambda: (lambda lib: dict(pack=lib["pack"], clips=[{k: v for k, v in c.items() if k != "k"} for c in lib["clips"]]))(DUCK.player.library())
         out = fn() if fn else None
@@ -1065,6 +1378,23 @@ class Handler(BaseHTTPRequestHandler):
                                  dict(now=DUCK.player.play(what[5:]))).encode()
             except (OSError, ValueError) as e:
                 out = json.dumps(dict(error=str(e))).encode()
+        elif self.path == "/speak":
+            try:
+                out = json.dumps(dict(seconds=DUCK.speak(json.loads(body)))).encode()
+            except (OSError, ValueError, TypeError) as e:
+                out = json.dumps(dict(error=str(e))).encode()
+        elif self.path.startswith("/volume/"):
+            try:
+                out = json.dumps(dict(volume=DUCK.volume(float(self.path[8:])))).encode()
+            except (OSError, ValueError) as e:
+                out = json.dumps(dict(error=str(e))).encode()
+        elif self.path.startswith("/micgain/"):
+            try:
+                out = json.dumps(DUCK.mic_gain(float(self.path[9:]))).encode()
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                out = json.dumps(dict(db=None, note=str(e))).encode()
+        elif self.path.startswith("/hear/"):
+            out = json.dumps(dict(on=DUCK.hear(self.path[6:] == "1"))).encode()
         elif self.path.startswith("/cal/"):
             DUCK.set_cal(self.path[5:] == "1")
         elif self.path == "/calibration":
@@ -1107,6 +1437,7 @@ if __name__ == "__main__":
             time.sleep(0.25)
     else:
         raise SystemExit(f"port {a.port} is taken")
+    PORT = a.port                                # duck_faces.py asks this agent for the camera's picture
     DUCK = Mock() if a.mock else Sensors()       # only the agent that owns the port takes the devices
     print(f"duck agent on 127.0.0.1:{a.port}", flush=True)       # only once it is listening: the studio acts on this line
     srv.serve_forever()

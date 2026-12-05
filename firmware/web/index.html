@@ -135,6 +135,28 @@
   #imu1, #imu2 { grid-column: span 2; } #imu2:disabled { opacity: .35; } #imu1.done { box-shadow: inset 0 0 0 1.5px var(--green); }
   .sn .view:not(:has(canvas)) { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .sn .view button { padding: 8px 0; font-size: 13px; }
+  #fsay { margin: 7px 2px 6px; height: 50px; font-size: 12px; line-height: 1.3; white-space: normal; color: var(--dim); overflow: hidden; }
+  #fsay b { display: block; color: var(--ink); font-size: 13px; }
+  #frow { display: flex; gap: 6px; } #frow button { padding: 8px 14px; }
+  #fname { flex: 1; min-width: 0; border: 0; border-radius: 999px; padding: 8px 12px; background: var(--fill); font-size: 13px; outline: none; }
+  #fwho { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; height: 56px; overflow-y: auto; scrollbar-width: none; align-content: flex-start; }
+  #fwho button { padding: 4px 6px 4px 10px; font-size: 12px; } #fwho u { text-decoration: none; color: var(--dim); padding: 0 4px; }
+  #fwho button.arm { background: var(--red); color: #fff; } #fwho button.arm u { color: #fff; }
+  #volrow { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; height: 26px; font-size: 12px; color: var(--dim); } #volrow span { width: 44px; }
+  #volrow input { flex: 1; min-width: 0; accent-color: var(--blue); } #volrow i { position: static; opacity: 1; width: 26px; text-align: right; font-style: normal; font-variant-numeric: tabular-nums; }
+  #talk { grid-column: 1 / -1; margin-top: 4px; } #talkrow { display: flex; gap: 6px; margin-bottom: 6px; } .sn .view #talkrow button { padding: 8px 12px; }
+  #ttext { flex: 1; min-width: 0; border: 0; border-radius: 999px; padding: 8px 12px; background: var(--fill); font-size: 13px; outline: none; }
+  #talk label { display: flex; align-items: center; gap: 6px; height: 27px; font-size: 12px; color: var(--dim); } #talk label span { width: 42px; }
+  #talk label input, #talk label select { flex: 1; min-width: 0; accent-color: var(--blue); } .sn .view #tvoice { padding: 4px 10px; font-size: 12px; } #talk label i { position: static; opacity: 1; width: 26px; text-align: right; font-style: normal; font-variant-numeric: tabular-nums; }
+  #chatb { width: 100%; margin-top: 6px; } #chatb.on { background: var(--green); color: #fff; } #chatb.busy { background: var(--orange); color: #fff; }
+  #chatlog { height: 96px; margin: 6px 2px; overflow-y: auto; scrollbar-width: none; white-space: normal; font-size: 12px; line-height: 1.3; color: var(--dim); }
+  #chatlog p { margin: 0 0 4px; } #chatlog p.duck { color: var(--ink); } #chatlog p.error { color: var(--red); }
+  #chatt { width: 100%; border: 0; border-radius: 999px; padding: 8px 12px; background: var(--fill); font-size: 13px; outline: none; }
+  #gainrow { display: flex; align-items: center; gap: 6px; height: 26px; margin-top: 4px; font-size: 12px; color: var(--dim); } #gainrow span { width: 30px; }
+  #gainrow input { flex: 1; min-width: 0; accent-color: var(--blue); } #gainrow i { position: static; opacity: 1; width: 44px; text-align: right; font-style: normal; font-variant-numeric: tabular-nums; }
+  #hearrow { display: flex; gap: 6px; margin-top: 6px; } #hearb { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; } #hearb.on { background: var(--green); color: #fff; }
+  #hearb.rec { background: var(--red); color: #fff; } .sn .view #hearp { padding: 8px 12px; }
+  #fboth { display: flex; gap: 6px; margin-top: 6px; } #fboth button { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; } #fsee.on, #fgreet.on { background: var(--green); color: #fff; }
   /* Control: the pad the phone app has. Animations to swipe through, power and speed, the stick, the four moves, the turn */
   body.ctl #found, body.ctl #tags, body.ctl #lines, body.ctl #card, body.ctl #cal { display: none; }
   #pchip { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 9px;
@@ -656,8 +678,9 @@ const SENS = {       // name, window height, icon
   camera: ["Camera", 256, '<rect x="3" y="7" width="13" height="10" rx="2.5"/><path d="M16 10.5l5-2.5v8l-5-2.5z"/>'],
   tof: ["ToF", 150, '<circle cx="5" cy="12" r="1.6"/><path d="M9.5 7.5a6.5 6.5 0 010 9M13 5a10 10 0 010 14M16.5 2.8a13.5 13.5 0 010 18.4"/>'],
   imu: ["IMU", 334, '<path d="M12 12V3m0 9l8 4.5M12 12l-8 4.5"/><circle cx="12" cy="12" r="1.6"/>'],
-  mic: ["Mic", 56, '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>'],
-  speaker: ["Speaker", 82, '<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4.2 4.2 0 010 6M18 6.5a7.6 7.6 0 010 11"/>'],
+  mic: ["Mic", 298, '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21"/>'],
+  speaker: ["Speaker", 354, '<path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4.2 4.2 0 010 6M18 6.5a7.6 7.6 0 010 11"/>'],
+  face: ["Faces", 462, '<circle cx="12" cy="12" r="8.5"/><path d="M9 10v.6M15 10v.6M8.6 14.3a4.2 4.2 0 006.8 0"/>'],      // not a sensor: the camera, used to collect a person's pictures
 };
 const VOICE = [["chirp", "Quack"], ["greet", "Greet"], ["coo", "Coo"], ["peck", "Peck"], ["inquire", "Ask"], ["alarm", "Alarm"]];      // the duck's own sounds
 const FOV = { camera: 62, tof: 45 }, rad = Math.PI / 180;        // horizontal field of view, degrees (IMX219; VL53L5CX)
@@ -665,8 +688,10 @@ Object.entries(SENS).forEach(([k, v], i) => {
   const n = document.createElement("div"), cw = k === "camera" ? 240 : 384;      // the camera's window is upright: see feed()
   n.className = "sn glass"; n.style.setProperty("--h", v[1] + 58 + "px"); n.style.setProperty("--i", i);
   n.innerHTML = `<button class="ic" title="${v[0]}"><svg viewBox="0 0 24 24">${v[2]}</svg></button><b>${v[0]}</b><i></i><div class="view">` +
-    (k === "speaker" ? VOICE.map(([t, n]) => `<button data-t="${t}">${n}</button>`).join("")
-      : `<canvas width="${cw}" height="${cw * (k === "imu" ? 220 : v[1]) / 192}"></canvas>` +
+    (k === "speaker" ? '<label id="volrow" title="How loud the duck is: its own sounds, the animations and what it says. The duck remembers it."><span>Volume</span><input type="range" id="svol" min="0" max="100" step="1"><i></i></label>' + VOICE.map(([t, n]) => `<button data-t="${t}">${n}</button>`).join("") + '<div id="talk"><div id="talkrow"><input id="ttext" placeholder="Something to say…" maxlength="600" autocomplete="off"><button id="tsay" class="pri" title="Say it on the duck, in its own voice">Say</button><button id="there" title="Hear it on this computer instead">▶</button></div><label title="Whose voice it starts from"><span>Voice</span><select id="tvoice"></select></label><label title="How much higher than an ordinary voice, and how small the mouth sounds"><span>Pitch</span><input type="range" id="tpitch" step="0.05"><i></i></label><label title="The buzz of a quack under every word"><span>Rasp</span><input type="range" id="trasp" step="0.05"><i></i></label><label title="How much it sounds spoken through a beak"><span>Beak</span><input type="range" id="tnasal" step="0.05"><i></i></label><label title="The polish of a calm machine assistant: a faint doubling, a small bright room, more presence"><span>Sheen</span><input type="range" id="tsheen" step="0.05"><i></i></label><label title="How often a real quack goes before or after a sentence"><span>Quacks</span><input type="range" id="tquack" step="0.05"><i></i></label><label title="How fast it talks"><span>Speed</span><input type="range" id="tspeed" step="0.05"><i></i></label></div>'
+      : k === "face" ? '<canvas width="240" height="320"></canvas><p id="fsay"><b></b><span></span></p><div id="frow"><input id="fname" placeholder="Name" maxlength="32" autocomplete="off" spellcheck="false"><button id="fgo" class="pri">Start</button></div><div id="fwho"></div><div id="fboth"><button id="fsee" title="Recognise: name every face the camera sees, from the pictures collected so far">Recognise</button><button id="fgreet" title="Greet: the duck says hello by name, aloud, to somebody it knows who comes into sight">Greet</button></div>'
+      : `<canvas width="${cw}" height="${cw * (k === "imu" ? 220 : k === "mic" ? 56 : v[1]) / 192}"></canvas>` +
+        (k === "mic" ? '<label id="gainrow" title="The microphone amplifier on the duck. More lets it hear a voice from farther away, and brings the room noise up with it; too much and a close voice distorts. Watch the level (dB, top right): speech should stand 10 dB or more above the quiet."><span>Gain</span><input type="range" id="mgain" min="0" max="59.5" step="0.5"><i></i></label><div id="hearrow"><button id="hearb" title="Wake word: the duck listens for its phrase by itself, and keeps what is said after it for the computer to understand">Wake word</button><button id="hearp" title="Play what the duck recorded after the wake word" hidden>▶</button></div><button id="chatb" title="Conversation: say the wake word and ask; this computer understands the recording, thinks of an answer (Ollama) and the duck says it">Conversation</button><div id="chatlog"></div><input id="chatt" placeholder="…or ask in writing" maxlength="400" autocomplete="off">' : "") +
         (k === "imu" ? '<div id="imub"><button id="imu1" title="Step 1: the duck upright with its trunk level, held still. Tells the IMU which way is up.">1 Upright</button><button id="imu2" title="Step 2: the duck on its back, beak pointing straight up, held still. Tells the IMU which way is front.">2 Beak up</button><button data-ax="z" data-deg="90" title="Turn the front a quarter turn to the left">↺</button><button data-ax="x" title="Flip about the front axis: left and up reverse">X</button><button data-ax="y" title="Flip about the left axis: front and up reverse">Y</button><button data-ax="z" title="Flip about the up axis: the duck faces the other way">Z</button><p id="imuw" hidden></p></div>' : "")) + "</div>";
   n.firstChild.onclick = () => toggle(k);
   $("dock").appendChild(n); v.node = n; v.cv = n.querySelector("canvas"); v.note = n.querySelector("i");
@@ -792,15 +817,15 @@ $("blink").onclick = async () => {
   try { const on = S.brain && S.brain.on; await api(on ? "brain_disconnect" : "brain_connect", {}); toast(on ? "Duck disconnected" : "Duck connected"); }
   catch (e) {} $("blink").disabled = false;
 };
-function toggle(k) { open.has(k) ? open.delete(k) : open.add(k); if (proj[k]) proj[k].visible = open.has(k); render(); }
+function toggle(k) { open.has(k) ? open.delete(k) : open.add(k); if (proj[k]) proj[k].visible = open.has(k); if (k === "face") faceOpen(open.has(k)); render(); }
 function dock() {
   const B = S.brain || { on: false, sensors: {} }, col = { ok: css("--green"), bad: css("--red"), sel: css("--blue"), off: dark.matches ? 0x8a8d96 : 0xc3c6ce };
   $("bdot").className = B.on ? "on" : B.linking ? "busy" : "";        // orange and pulsing while the link comes up
   $("blink").title = B.on ? "Connected to the duck. Press to disconnect." : B.linking ? "Connecting to the duck…" : "The duck is not on the network yet. The studio connects by itself when it is.";
   for (const k in SENS) {
-    const st = !B.on ? "" : B.sensors[k] && B.sensors[k].ok ? "ok" : "bad", on = open.has(k);
+    const sen = B.sensors[k === "face" ? "camera" : k], st = !B.on ? "" : sen && sen.ok ? "ok" : "bad", on = open.has(k);
     SENS[k].node.className = "sn glass " + st + (on ? " on" : "");
-    if (st === "bad") SENS[k].note.textContent = B.sensors[k] ? B.sensors[k].note : "";
+    if (st === "bad") SENS[k].note.textContent = sen ? sen.note : "";
     else if (!B.on) {                                    // no duck: nothing to show, in the window or on the model
       SENS[k].note.textContent = ""; (SENS[k].pic || []).forEach(q => q.visible = false);
       if (SENS[k].cv) SENS[k].cv.getContext("2d").clearRect(0, 0, SENS[k].cv.width, SENS[k].cv.height);
@@ -871,6 +896,7 @@ function feed(k, v) {
       o[p] = Y + 1.402 * V; o[p + 1] = Y - .344 * U - .714 * V; o[p + 2] = Y + 1.772 * U; o[p + 3] = 255;
     }
     raw.getContext("2d").putImageData(img, 0, 0);             // the sensor sits on its side in the head: turn the picture
+    if (open.has("face")) faceFrame(raw);
     c.save(); c.translate(w, 0); c.rotate(Math.PI / 2); c.drawImage(raw, 0, 0, h, w); c.restore();       // a quarter turn clockwise
     if (SENS.camera.pic) { SENS.camera.pic[0].visible = true; SENS.camera.pic[0].material.map.needsUpdate = true; } note(`${H}×${W}`);
   } else if (k === "tof") {
@@ -922,14 +948,192 @@ function feed(k, v) {
   } else if (k === "mic") {
     c.clearRect(0, 0, w, h); c.strokeStyle = css("--blue"); c.lineWidth = 4; c.lineJoin = c.lineCap = "round"; c.beginPath();
     v.wave.forEach((a, i) => c.lineTo(10 + i * (w - 20) / 63, h / 2 - Math.max(-1, Math.min(1, a * 3)) * (h / 2 - 8))); c.stroke();
-    (marks.mic || []).forEach(q => q.material.emissiveIntensity = .3 + Math.min(1.2, Math.pow(10, v.level / 20) * 6));      // the board glows with the sound note(v.live ? v.level.toFixed(0) + " dB" : "no signal");
+    (marks.mic || []).forEach(q => q.material.emissiveIntensity = .3 + Math.min(1.2, Math.pow(10, v.level / 20) * 6));      // the board glows with the sound
+    note(v.live ? v.level.toFixed(0) + " dB" : "no signal");
+    if (v.gain != null && document.activeElement !== $("mgain") && !HEAR.setting) { $("mgain").value = v.gain; $("mgain").nextSibling.textContent = v.gain + " dB"; }
+    const hr = v.hear;                                     // the wake word: its switch, a toast each time it is heard, and what was recorded after it
+    if (hr) {
+      const b = $("hearb"); HEAR.on = hr.on;
+      b.className = hr.state === "recording" ? "rec" : hr.on && hr.ok ? "on" : ""; if (hr.state === "following") b.className = "on";
+      b.title = hr.ok ? `Say "${hr.phrase}" to the duck. Heard ${hr.wakes} times since the microphone came on.` : hr.note;
+      b.textContent = hr.state === "recording" ? "Listening to you…" : hr.state === "following" ? "Go on…" : !hr.on ? "Wake word" : hr.ok ? `"${hr.phrase}"` : "No wake word";
+      if (HEAR.wakes != null && hr.wakes > HEAR.wakes) toast(`The duck heard "${hr.phrase}"`);
+      if (HEAR.clip != null && hr.clip > HEAR.clip) toast(`Recorded ${hr.clip_s} s after the wake word`);
+      HEAR.wakes = hr.wakes; HEAR.clip = hr.clip; $("hearp").hidden = !hr.clip;
+      if (hr.on && !hr.ok && !HEAR.nagged) { HEAR.nagged = true; toast(hr.note, true); }
+    }
   }
   dirty = true;
 }
+
+// ---- Faces: a person's pictures, taken through the duck's camera ------------------------------------------------------
+// The duck tells people apart by comparing a face with pictures taken beforehand. This window takes them: a name,
+// Start, and it asks for seven head poses in turn and keeps EACH pictures of every one. The computer says each pose
+// aloud and the duck pecks at every picture kept, so the person can look at the duck and not at the screen. A frame
+// is kept when the middle of the picture (the oval) is neither dark nor burnt out and has held still since the last
+// frame; a studio that has OpenCV's face detector also refuses a frame with no face in it, or one too small.
+// The pictures stay on the computer the studio runs on: firmware/faces/<name>/<nnn>_<pose>.png, upright, 240 x 320.
+const POSES = [["front", "Look straight at the duck"], ["left", "Turn your head a little to the left"], ["right", "Turn your head a little to the right"],
+  ["up", "Lift your chin a little"], ["down", "Lower your chin a little"], ["near", "Come closer: about 40 cm from the duck"], ["far", "Move back: about 1 m from the duck"]];
+const EACH = 3, READY = 3500, GAP = 700, STILL = 8;      // pictures per pose; ms to take a pose, ms between pictures; grey levels a frame may differ from the last
+const SEE = 250;                                         // ms between two frames sent to be recognised
+const FACE = { on: false, name: "", step: 0, got: 0, wait: 0, busy: false, prev: null, people: {}, why: "", box: null, boxAt: 0, see: false, seen: [], seenAt: 0, asked: 0 };
+const quiet = (name, body) => fetch("/api/" + name, { method: "POST", body: JSON.stringify(body) }).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error || "failed"); return j; });
+function faceSay(head, text, aloud) {
+  $("fsay").firstChild.textContent = head; $("fsay").lastChild.textContent = text;
+  if (aloud && window.speechSynthesis) try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(aloud)); } catch (e) {}
+}
+function faceShow() {                                    // the button, the count, and who has pictures already
+  $("fgo").textContent = FACE.on ? "Stop" : "Start"; $("fgo").classList.toggle("pri", !FACE.on); $("fname").disabled = FACE.on;
+  $("fsee").textContent = FACE.see ? "Stop recognising" : "Recognise"; $("fsee").classList.toggle("on", FACE.see); $("fsee").disabled = FACE.on;
+  SENS.face.note.textContent = FACE.on ? `${FACE.step * EACH + FACE.got} / ${POSES.length * EACH}` : "";
+  $("fwho").replaceChildren(...Object.entries(FACE.people).map(([n, k]) => {
+    const b = document.createElement("button"); b.dataset.n = n; b.title = `${k} pictures of ${n} in ${FACE.dir}. Press to add more; × deletes them all.`;
+    b.append(`${n} ${k}`, Object.assign(document.createElement("u"), { textContent: "×" })); return b; }));
+}
+function faceOpen(on) {
+  if (!on) { FACE.see = false; if (FACE.on) faceStop(); return; }
+  faceSay("Whose face?", "Sit with your face level with the duck's head, light in front of you. Type a name, press Start.");
+  api("face_list", {}).then(r => { FACE.people = r.people; FACE.dir = r.dir; faceShow(); }).catch(() => {}); faceShow();
+}
+function faceStop(msg) {
+  const n = FACE.people[FACE.name] || 0; FACE.on = false; FACE.prev = null;
+  faceSay(msg || "Stopped", n ? `${n} pictures of ${FACE.name} so far.` : "", msg); faceShow();
+}
+function facePose() { const t = POSES[FACE.step][1]; FACE.why = ""; FACE.wait = Date.now() + READY; faceSay(`${FACE.step + 1} of ${POSES.length}`, t, t); faceShow(); }
+$("fgo").onclick = () => {
+  if (FACE.on) return faceStop();
+  const name = $("fname").value.trim().replace(/\s+/g, "_");
+  if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) return toast("A name first: letters, digits, - and _", true);
+  if (!(S.brain && S.brain.on)) return toast("The duck is not connected", true);
+  $("fname").value = name; Object.assign(FACE, { on: true, see: false, name, step: 0, got: 0, prev: null }); facePose();
+};
+// Recognise: the demo. Four times a second the frame goes to the studio, which finds every face in it and compares
+// each with the collected pictures; the answer is drawn on the picture: a green box and the name, or orange and "?".
+$("fsee").onclick = () => {
+  if (!FACE.see && !(S.brain && S.brain.on)) return toast("The duck is not connected", true);
+  FACE.see = !FACE.see; FACE.seen = []; FACE.duck = true; FACE.alone = "";      // the duck finds the faces if it can
+  faceSay(FACE.see ? "Who is there?" : "Whose face?", FACE.see ? "Looking…" : "Type a name, press Start."); faceShow();
+};
+function faceSee(shot, c) {                              // while recognising: ask, and draw the last answer
+  const now = Date.now();
+  if (!FACE.busy && now - FACE.asked >= SEE) {
+    FACE.busy = true; FACE.asked = now;
+    // the duck finds the faces and this computer names them; if the duck cannot (why is kept and shown), the whole
+    // frame goes to this computer instead, as before
+    (FACE.duck ? quiet("face_seen", {}).catch(e => { if (/OpenCV 4.8/.test(e.message)) throw e; FACE.duck = false; FACE.alone = e.message; return quiet("face_who", { png: shot.toDataURL("image/png").split(",")[1] }); })
+      : quiet("face_who", { png: shot.toDataURL("image/png").split(",")[1] })).then(r => {
+      if (!FACE.see) return;
+      FACE.seen = r.faces; FACE.seenAt = Date.now();
+      $("fsay").firstChild.textContent = FACE.duck ? "Duck finds, computer names" : "Computer only";
+      SENS.face.note.textContent = FACE.duck ? (r.duck_ms ? r.duck_ms + " ms" : "") : "no duck half"; $("fsay").title = FACE.alone ? "The duck's half is not used: " + FACE.alone : "";
+      if (r.starting) return void ($("fsay").lastChild.textContent = "The duck is starting to look…");
+      const names = r.faces.map(f => f.name ? `${f.name} (${f.score.toFixed(2)})` : `someone else (${f.score.toFixed(2)})`);
+      $("fsay").lastChild.textContent = !Object.keys(r.known).length ? "Nobody to recognise yet: collect someone's pictures first." : names.length ? names.join(", ") : "No face in sight.";
+    }).catch(e => { FACE.see = false; faceSay("Cannot recognise", e.message); faceShow(); }).finally(() => FACE.busy = false);
+  }
+  if (now - FACE.seenAt > 1200) return;
+  c.lineWidth = 2; c.font = "600 14px system-ui"; c.textBaseline = "bottom";
+  for (const f of FACE.seen) {
+    const [x, y, bw, bh] = f.box, col = css(f.name ? "--green" : "--orange"), label = f.name || "?";
+    c.strokeStyle = col; c.strokeRect(x, y, bw, bh);
+    c.fillStyle = col; c.fillRect(x - 1, y - 19, c.measureText(label).width + 10, 19); c.fillStyle = "#fff"; c.fillText(label, x + 4, y - 2);
+  }
+}
+$("fname").onkeydown = e => { if (e.key === "Enter") $("fgo").click(); };
+$("fwho").onclick = e => {
+  const b = e.target.closest("button"); if (!b || FACE.on) return;
+  if (e.target.tagName !== "U") { $("fname").value = b.dataset.n; return; }
+  if (!b.classList.contains("arm")) { b.classList.add("arm"); setTimeout(() => b.classList.remove("arm"), 5000); return toast(`Press × again to delete the pictures of ${b.dataset.n}`, true); }
+  api("face_delete", { name: b.dataset.n }).then(r => { FACE.people = r.people; faceShow(); toast("Deleted"); }).catch(() => {});
+};
+function faceFrame(raw) {                                // every camera frame while the window is open
+  const cv = SENS.face.cv, c = cv.getContext("2d"), w = cv.width, h = cv.height, now = Date.now();
+  const shot = FACE.shot = FACE.shot || Object.assign(document.createElement("canvas"), { width: w, height: h }), s = shot.getContext("2d", { willReadFrequently: true });
+  s.save(); s.translate(w, 0); s.rotate(Math.PI / 2); s.drawImage(raw, 0, 0); s.restore();      // upright, at the sensor's own size: this is what is saved
+  c.drawImage(shot, 0, 0);
+  if (FACE.see) return faceSee(shot, c);
+  // the oval's box, every other pixel: how bright, how much is burnt out, how far from the frame before
+  const X = 50, Y = 60, GW = 140, GH = 190, px = s.getImageData(X, Y, GW, GH).data, lum = new Uint8Array(GW * GH >> 2), prev = FACE.prev;
+  let n = 0, sum = 0, hot = 0, mv = 0;
+  for (let j = 0; j < GH; j += 2) for (let i = 0; i < GW; i += 2, n++) {
+    const p = (j * GW + i) * 4, l = px[p] * 77 + px[p + 1] * 150 + px[p + 2] * 29 >> 8;
+    sum += l; hot += l > 245; if (prev) mv += Math.abs(l - prev[n]); lum[n] = l;
+  }
+  FACE.prev = lum;
+  const why = sum / n < 45 ? "Too dark: more light on your face" : sum / n > 215 || hot / n > .25 ? "Too bright: turn away from the lamp or window" : !prev || mv / n > STILL ? "Hold still" : "";
+  const go = FACE.on && now >= FACE.wait && !why;
+  c.lineWidth = 3; c.strokeStyle = go ? css("--green") : FACE.on ? css("--orange") : "rgba(255,255,255,.75)"; c.setLineDash(FACE.on ? [] : [8, 8]);
+  c.beginPath(); c.ellipse(w / 2, Y + GH / 2, 62, 86, 0, 0, 7); c.stroke(); c.setLineDash([]);
+  if (FACE.box && now - FACE.boxAt < 500) { c.lineWidth = 2; c.strokeStyle = css("--green"); c.strokeRect(...FACE.box); }      // where the detector saw the face
+  for (let i = 0; FACE.on && i < EACH; i++) { c.fillStyle = i < FACE.got ? css("--green") : "rgba(255,255,255,.55)"; c.beginPath(); c.arc(w / 2 + (i - (EACH - 1) / 2) * 18, h - 16, 5, 0, 7); c.fill(); }
+  if (!FACE.on) return;
+  const text = POSES[FACE.step][1];
+  if (now < FACE.wait) return;
+  if (why || FACE.why) $("fsay").lastChild.textContent = `${text}. ${why || FACE.why}.`;
+  if (!go || FACE.busy) return;
+  FACE.busy = true; const name = FACE.name;
+  quiet("face_add", { name, pose: POSES[FACE.step][0], png: shot.toDataURL("image/png").split(",")[1] }).then(r => {
+    FACE.people[name] = r.count; if (r.face) { FACE.box = r.face; FACE.boxAt = Date.now(); }
+    if (!FACE.on) return faceShow();
+    quiet("say", { tag: "peck" }).catch(() => {});       // the duck says "got it"; no speaker, no matter
+    FACE.why = ""; FACE.wait = Date.now() + GAP; $("fsay").lastChild.textContent = text;
+    if (++FACE.got < EACH) return faceShow();
+    FACE.got = 0;
+    if (++FACE.step < POSES.length) return facePose();
+    FACE.step = 0; quiet("say", { tag: "greet" }).catch(() => {}); faceStop("Done"); toast(`${r.count} pictures of ${name} saved`);
+  }).catch(e => { FACE.why = e.message.replace(/^./, m => m.toUpperCase()); FACE.wait = Date.now() + GAP; }).finally(() => FACE.busy = false);
+}
+// ---- the duck's speaking voice (duck_talk.py, on this computer): a text, where to play it, and five sliders ------------
+const TALK = ["pitch", "rasp", "nasal", "sheen", "quack", "speed"], tshow = () => TALK.forEach(k => $("t" + k).nextSibling.textContent = (+$("t" + k).value).toFixed(2));
+api("talk", {}).then(r => { TALK.forEach(k => { const e = $("t" + k); [e.min, e.max] = r.limits[k]; e.value = r.settings[k]; e.oninput = tshow; }); tshow();
+  $("tvoice").replaceChildren(...r.voices.map(v => Object.assign(document.createElement("option"), { value: v, textContent: ({ alan: "Alan, British", amy: "Amy, American" })[v] || v }))); $("tvoice").value = r.settings.voice; }).catch(() => {});
+async function talk(where) {
+  const text = $("ttext").value.trim(); if (!text) return toast("Type something for the duck to say", true);
+  const b = $(where === "here" ? "there" : "tsay"); b.disabled = true;
+  try {
+    const r = await api("talk", Object.assign({ text, where, voice: $("tvoice").value }, Object.fromEntries(TALK.map(k => [k, +$("t" + k).value]))));
+    if (r.wav) new Audio("data:audio/wav;base64," + r.wav).play();
+  } catch (e) {} finally { b.disabled = false; }
+}
+$("tsay").onclick = () => talk("duck"); $("there").onclick = () => talk("here"); $("ttext").onkeydown = e => { if (e.key === "Enter") talk("duck"); };
+// ---- greeting: its switch in the Faces window, and what the duck sees while it is on -------------------------------
+const GREET = { on: false, last: "" };
+function greetShow(r) {
+  GREET.on = r.on; const b = $("fgreet"); b.className = r.on ? "on" : ""; b.textContent = r.on ? "Greeting" : "Greet";
+  b.title = r.on ? `The duck ${r.state}.` + (r.last ? ` Last greeting, ${r.last.when}: "${r.last.text}"` : "") + (r.error ? " " + r.error : "") : "Greet: the duck says hello by name, aloud, to somebody it knows who comes into sight";
+  if (r.on && !FACE.on && !FACE.see) faceSay("Greeting", r.error || "The duck " + r.state + ".");
+  if (r.last && r.last.when !== GREET.last) { if (GREET.last !== "") toast(r.last.text); GREET.last = r.last.when; } else if (!r.last) GREET.last = null;
+}
+$("fgreet").onclick = () => api("greet", { on: !GREET.on }).then(r => { greetShow(r); toast(r.on ? "The duck greets the people it knows" : "Greeting off"); }).catch(() => {});
+setInterval(() => { if ((open.has("face") || GREET.on) && S.brain && S.brain.on) fetch("/api/greet", { method: "POST", body: "{}" }).then(r => r.json()).then(greetShow).catch(() => {}); }, 1200);
+// ---- conversation: its switch, where it is (listening, hearing, understanding, thinking, speaking) and what was said ----
+const CHAT = { on: false, n: -1 };
+function chatShow(r) {
+  const b = $("chatb"), busy = ["hearing", "understanding", "thinking", "speaking"].includes(r.state); CHAT.on = r.on;
+  b.className = busy ? "busy" : r.on ? "on" : ""; b.textContent = !r.on && !busy ? "Conversation" : r.state[0].toUpperCase() + r.state.slice(1) + (busy ? "…" : "");
+  b.title = (r.model ? "Model: " + r.model + ". " : "") + (r.error || "Say the wake word, then ask.");
+  const sig = r.log.length + (r.log.at(-1) || []).join();
+  if (sig !== CHAT.n) { CHAT.n = sig; $("chatlog").replaceChildren(...r.log.map(([who, text]) => Object.assign(document.createElement("p"), { className: who, textContent: (who === "you" ? "You: " : who === "duck" ? "Duck: " : "") + text }))); $("chatlog").scrollTop = 1e6; }
+}
+$("chatb").onclick = () => api("chat", { on: !CHAT.on }).then(chatShow).catch(() => {});
+$("chatt").onkeydown = e => { if (e.key === "Enter" && e.target.value.trim()) { api("chat", { text: e.target.value.trim() }).then(chatShow).catch(() => {}); e.target.value = ""; } };
+setInterval(() => { if (open.has("mic") && S.brain && S.brain.on) fetch("/api/chat", { method: "POST", body: "{}" }).then(r => r.json()).then(chatShow).catch(() => {}); }, 700);
+// ---- the speaker's volume: set on the duck, and a quack at the new level to hear it ---------------------------------
+const VOL = { setting: false };
+setInterval(() => { const v = S.brain && S.brain.on && S.brain.sensors.volume; if (v != null && v !== false && !VOL.setting && document.activeElement !== $("svol")) { $("svol").value = v; $("svol").nextSibling.textContent = v; } }, 1000);
+$("svol").oninput = e => e.target.nextSibling.textContent = e.target.value;
+$("svol").onchange = e => { VOL.setting = true; api("volume", { v: +e.target.value }).then(() => api("say", { tag: "chirp" })).catch(() => {}).finally(() => { VOL.setting = false; e.target.blur(); }); };
+const HEAR = { on: false, wakes: null, clip: null, nagged: false, setting: false };
+$("mgain").oninput = e => e.target.nextSibling.textContent = e.target.value + " dB";
+$("mgain").onchange = e => { HEAR.setting = true; api("mic_gain", { db: +e.target.value }).then(r => toast(`Microphone gain ${r.db} dB`)).catch(() => {}).finally(() => { HEAR.setting = false; e.target.blur(); }); };
+$("hearb").onclick = () => { HEAR.nagged = false; api("hear", { on: !HEAR.on }).then(r => toast(r.on ? "The duck listens for its wake word" : "Wake word off")).catch(() => {}); };
+$("hearp").onclick = () => new Audio("/sense/clip?" + Date.now()).play().catch(() => toast("Nothing recorded yet", true));
 const busy = {};
 setInterval(() => {                                      // readings, for the sensors that are on
   if (!S.brain || !S.brain.on) return;
-  for (const k of open) if (k !== "speaker" && !busy[k]) {
+  const want = new Set(open); want.delete("speaker"); if (want.delete("face")) want.add("camera");      // Faces looks through the camera
+  for (const k of want) if (!busy[k]) {
     busy[k] = 1;
     fetch("/sense/" + k).then(r => k === "camera" ? r.arrayBuffer() : r.json()).then(v => feed(k, v)).catch(() => {}).finally(() => busy[k] = 0);
   }
