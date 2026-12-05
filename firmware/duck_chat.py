@@ -136,27 +136,28 @@ def spoken(text):
 
 
 def company(who, cfg):
-    """What the model is told about who it is talking to: the people the duck sees (`who`), or its owner when it is
-    not looking or sees nobody, and what chat.json's "people" says about each of them."""
+    """What the model is told about who it is talking to, as short facts: the people the duck sees (`who`), or its
+    owner when it is not looking or sees nobody, and what chat.json's "people" says about each of them."""
     about = {k.lower(): v for k, v in (cfg.get("people") or {}).items()}
-    note = lambda names: "".join(f" About {n}: {about[n.lower()]}." for n in names if n.lower() in about)
-    if who:
-        return f" You can see {' and '.join(who)} in front of you, so that is who is speaking to you." + note(who)
-    if cfg.get("owner"):
-        return f" Unless you are told otherwise, the person speaking to you is your owner, {cfg['owner']}." + note([cfg["owner"]])
-    return ""
+    names = list(who) or ([cfg["owner"]] if cfg.get("owner") else [])
+    if not names:
+        return []
+    facts = [f"You are talking with {' and '.join(names)}" + (": you can see them in front of you." if who else ".")]
+    facts += [f"{n} is {about[n.lower()].rstrip('.')}." for n in names if n.lower() in about]
+    return facts + [f"If asked who they are or what their name is, the answer is {' and '.join(names)}."]
 
 
 def think(asked, history=(), who=()):
     """The duck's answer to `asked`. `history`: earlier (asked, answered) pairs, oldest first. `who`: the names of
     the people the duck recognises in front of it just now, if it is looking."""
     cfg = config()
-    now = datetime.datetime.now().strftime("It is %A %d %B %Y, %H:%M.")
-    msgs = [dict(role="system", content=cfg["system"] + " " + now + company(who, cfg))]
+    # A small model uses what it is told plainly and last: the facts go in a list of their own, after the manner.
+    facts = [datetime.datetime.now().strftime("Today is %A %d %B %Y and the time is %H:%M.")] + company(who, cfg)
+    msgs = [dict(role="system", content=cfg["system"] + "\n\nFacts you know for certain, to be used without hedging:\n" + "\n".join("- " + f for f in facts))]
     for q, a in list(history)[-TURNS:]:
         msgs += [dict(role="user", content=q), dict(role="assistant", content=a)]
     out = ask("/api/chat", dict(model=model(), messages=msgs + [dict(role="user", content=asked)], stream=False, keep_alive="30m",
-                                options=dict(num_predict=160, temperature=0.7)))
+                                options=dict(num_predict=160, temperature=0.5)))
     return spoken(out.get("message", {}).get("content", "")) or "I have nothing to say to that."
 
 
