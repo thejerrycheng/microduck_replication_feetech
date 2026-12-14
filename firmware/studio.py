@@ -6,7 +6,7 @@
 Needs pyserial. Stdlib HTTP + JSON; every route is in `Studio`. The duck's own computer and its sensors (camera,
 ToF, IMU, microphone, speaker) are reached through `duck_agent.py`, which `Brain` copies over SSH and runs there.
 """
-import argparse, base64, collections, hashlib, json, math, re, socket, subprocess, sys, threading, time, urllib.request, webbrowser
+import argparse, base64, collections, hashlib, json, math, os, re, socket, subprocess, sys, tempfile, threading, time, urllib.request, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -136,6 +136,45 @@ class Local(Link):
         raise ValueError("the duck agent is not running: systemctl --user status duck-agent")
 
 
+LINK = HERE / "voice/duck.json"              # which duck this studio talks to: {"host": ...} (not in git)
+HOST = re.compile(r"(?:[A-Za-z0-9_][\w.-]*@)?[A-Za-z0-9][\w.-]*")       # user@host, a name, an address or an ~/.ssh/config alias
+
+
+def enrol(host, password):
+    """A duck met for the first time: put this computer's SSH key on it, logging in once with its password. From
+    then on every connection uses the key, as `Brain` expects; the password is used here and kept nowhere.
+    The key is the one `ssh` would offer for this host (~/.ssh/config), else ~/.ssh/id_ed25519, made if there is
+    none. The duck's host key is accepted as it is found (trust on first use)."""
+    conf = subprocess.run(["ssh", "-G", host], capture_output=True, text=True, timeout=5).stdout
+    keys = [Path(l.split(None, 1)[1]).expanduser() for l in conf.splitlines() if l.startswith("identityfile ")]
+    key = next((k for k in keys if k.exists()), None) or Path.home() / ".ssh/id_ed25519"
+    if not key.exists():
+        key.parent.mkdir(mode=0o700, exist_ok=True)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "duck-studio", "-f", str(key)], check=True, timeout=20)
+    pub = Path(str(key) + ".pub")
+    text = pub.read_text() if pub.exists() else subprocess.run(["ssh-keygen", "-y", "-f", str(key)], capture_output=True, text=True, check=True, timeout=10).stdout
+    kind, blob, *note = text.split()
+    if not (re.fullmatch(r"[a-z0-9@.-]+", kind) and re.fullmatch(r"[A-Za-z0-9+/=]+", blob)):
+        raise ValueError(f"{pub} is not a public key")
+    line = " ".join([kind, blob, re.sub(r"[^\w@.-]", "", note[0])] if note else [kind, blob])      # nothing a shell would read
+    fd, ask = tempfile.mkstemp(prefix="duck-ask-")
+    try:
+        os.write(fd, b'#!/bin/sh\nprintf "%s\\n" "$DUCK_STUDIO_PW"\n')       # ssh asks this program for the password
+        os.close(fd)
+        os.chmod(ask, 0o700)
+        r = subprocess.run(
+            ["ssh", "-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password,keyboard-interactive", "-o", "NumberOfPasswordPrompts=1",
+             "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=8", host,
+             f"umask 077; mkdir -p ~/.ssh; touch ~/.ssh/authorized_keys; grep -qxF '{line}' ~/.ssh/authorized_keys || echo '{line}' >> ~/.ssh/authorized_keys"],
+            env=dict(os.environ, SSH_ASKPASS=ask, SSH_ASKPASS_REQUIRE="force", DISPLAY=os.environ.get("DISPLAY", ":0"), DUCK_STUDIO_PW=password),
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, start_new_session=True)      # no terminal: ssh must use the program
+    finally:
+        os.unlink(ask)
+    if r.returncode:
+        why = (r.stderr.strip().splitlines() or ["no answer"])[-1]
+        raise ValueError("the duck did not accept that password" if "ermission denied" in why else f"cannot reach {host}: {why}")
+
+
 class Brain(Link):
     """The agent on the duck's computer, from the Mac, through one SSH tunnel. `host` is anything `ssh` accepts
     without a password prompt (an alias in ~/.ssh/config). The agent is the duck's own service `duck-agent`; this
@@ -147,7 +186,7 @@ class Brain(Link):
 
     def __init__(self, host):
         # Two SSH connections in all: one copies both files and checks the ToF readers, one is the tunnel.
-        ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
+        ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=accept-new"]      # a new duck's host key is taken as found
         subprocess.run(["pkill", "-f", f"{TUNNEL}:127.0.0.1:{duck_agent.PORT}"])       # a tunnel left by an earlier studio
         import io, tarfile
         buf = io.BytesIO()
@@ -161,7 +200,9 @@ class Brain(Link):
                          "test -x ~/microduck/tof_vl53l5cx -a -x ~/microduck/tof_vl53l8cx"],
             input=buf.getvalue(), timeout=30, capture_output=True)
         if have.returncode == 255:
-            raise ValueError(f"cannot reach {host} over SSH")
+            why = have.stderr.decode(errors="replace").strip().splitlines()[-1:] or [""]
+            raise ValueError(f"{host} wants a password: give it once (the gear beside Duck) and this computer's key is put on the duck"
+                             if "ermission denied" in why[0] else f"cannot reach {host} over SSH" + (f": {why[0]}" if why[0] else ""))
         if have.returncode:
             src = subprocess.run(["tar", "czf", "-", "-C", str(HERE), "tof"], capture_output=True, check=True,
                                  env={"COPYFILE_DISABLE": "1", "PATH": "/usr/bin:/bin"}).stdout
@@ -225,6 +266,10 @@ class Studio:
         self.ids, self.home, self.goal, self.sent = [], {}, {}, {}
         self.log, self.seq, self.now, self.lost = collections.deque(maxlen=KEEP), 0, {}, False
         self.brain, self.host, self.sensors, self.auto, self.linking = None, "daisy", {}, True, threading.Lock()
+        try:
+            self.host = json.loads(LINK.read_text())["host"]      # the duck last connected to
+        except (OSError, ValueError, KeyError):
+            pass
         self.cal, self._cal, self.volts, self.want, self.asked = self._local(), False, None, "setup", 0.0
         threading.Thread(target=self._ramp, daemon=True).start()
         threading.Thread(target=self._sample, daemon=True).start()
@@ -234,10 +279,12 @@ class Studio:
     def _watch(self):
         """Once a second: which sensors the duck reports; a dead connection drops the brain. With no brain, and
         unless Duck was switched off by hand, look for the duck on the network every few seconds and connect."""
-        addr, tick, was = None, 0, None
+        addr, tick, was, host = None, 0, None, self.host
         while True:
             time.sleep(1)
             tick += 1
+            if host != self.host:                # another duck was named: look its address up again
+                addr, host = None, self.host
             try:
                 if self.brain:
                     self.sensors = self.brain.status()
@@ -265,8 +312,21 @@ class Studio:
     def brain_connect(self, q):
         with self.linking:                       # one at a time: two starts would kill each other's agent
             self.brain_disconnect(auto=True)
-            self.host = q.get("host") or self.host
-            brain = duck_agent.Mock() if self.mock else Local() if self.local else Brain(self.host)
+            host = str(q.get("host") or self.host).strip()
+            if not HOST.fullmatch(host):
+                raise ValueError("the duck's address is a name or an address, with its user in front if needed: duck@192.168.1.20")
+            if q.get("password") and not (self.mock or self.local):
+                enrol(host, str(q["password"]))      # once per duck: after this the key opens it
+            self.auto = True
+            brain = duck_agent.Mock() if self.mock else Local() if self.local else Brain(host)
+            if host != self.host:                # it answered: this is the duck from now on
+                self.host = host
+            if not self.mock and not self.local:     # remembered for the next start (a pretend duck is not)
+                try:
+                    LINK.parent.mkdir(exist_ok=True)
+                    LINK.write_text(json.dumps(dict(host=host)))
+                except OSError:
+                    pass
             try:
                 self.sensors = brain.status()
             except Exception:

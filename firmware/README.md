@@ -538,6 +538,16 @@ step per setting, ~1400 Hz sampling:
 
 Above P ≈ 32 the servo is speed-limited: no faster, only more overshoot. The policies were trained with P 5.
 
+## Which duck
+
+The studio talks to the duck named `daisy` in `~/.ssh/config` unless told otherwise. The gear beside **Duck** takes
+another one: its address as for `ssh` (`duck@192.168.1.20`, a name, an alias) and, the first time, its password.
+The password is used once, to put this computer's SSH key on the duck (the key `ssh` would offer for that host,
+else `~/.ssh/id_ed25519`, made if there is none); it is not kept, and every later connection uses the key. The
+address is remembered in `firmware/voice/duck.json`. A new duck's host key is accepted as found. Tested with a
+stand-in for `ssh` (the password reaches it through `SSH_ASKPASS`, never the command line; a second run adds no
+second key; a wrong password and a malformed address are refused); not yet against a real duck.
+
 ## Calibration
 
 **Calibrate** (top bar, needs all 15 servos) records where the duck's home pose is, so every joint angle and limit

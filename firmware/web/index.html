@@ -222,6 +222,11 @@
   #tip { position: fixed; padding: 5px 10px; border-radius: 999px; color: var(--dim); pointer-events: none; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   #tip div { display: flex; gap: 8px; align-items: center; } #tip span:last-child { margin-left: auto; padding-left: 12px; font-weight: 600; }
   #tip small { color: var(--dim); }
+  #bset { width: 30px; height: 30px; padding: 0; } #bset svg { width: 16px; height: 16px; }
+  #bdlg { border: 0; border-radius: 20px; padding: 18px 20px; width: min(340px, 90vw); color: inherit; } #bdlg::backdrop { background: rgba(0, 0, 0, .25); }
+  #bdlg form { display: flex; flex-direction: column; gap: 10px; } #bdlg label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
+  #bdlg input { font: inherit; padding: 7px 10px; border-radius: 10px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; }
+  #bdlg i { font-style: normal; font-size: 12px; color: var(--dim); } #bdlg span { display: flex; justify-content: flex-end; gap: 8px; }
   #toast { position: fixed; top: 186px; left: 50%; transform: translate(-50%, -8px); padding: 9px 18px; border-radius: 999px; opacity: 0;
     transition: opacity .25s, filter .25s, transform .5s var(--spring); filter: blur(8px); pointer-events: none; }
   #toast { transform: translate(-50%, -14px) scale(.7); } #toast.show { opacity: 1; filter: none; transform: translate(-50%, 0); }
@@ -245,6 +250,14 @@
   <span class="sep"></span>
   <span id="bdot"></span>
   <button id="blink" title="The duck's own computer and its sensors, over SSH">Duck</button>
+  <button id="bset" class="orb" title="Which duck: its address, and its password the first time"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg></button>
+  <dialog id="bdlg" class="glass"><form method="dialog">
+    <b>Which duck</b>
+    <label>Address<input id="bhost" placeholder="duck@192.168.1.20" autocomplete="off" spellcheck="false" maxlength="80"></label>
+    <label>Password<input id="bpw" type="password" placeholder="only the first time" autocomplete="off" maxlength="120"></label>
+    <i>Its user and address or name, as for ssh. The password is used once, to put this computer's key on the duck; it is not kept.</i>
+    <span><button value="cancel">Cancel</button><button id="bgo" class="pri" value="go">Connect</button></span>
+  </form></dialog>
   <div id="mode" class="seg" title="Setup: the joints, calibration and sensors. Control: animations, power, the stick and the moves, as on the phone. Going back to Setup sits the duck down and lets go."><button data-m="setup">Setup</button><button data-m="run">Control</button></div>
   <span id="temp" hidden><svg viewBox="0 0 9 16"><path d="M4.5 1.5v8.5"/><path d="M2.6 9.2V3.2a1.9 1.9 0 0 1 3.8 0v6a3.1 3.1 0 1 1-3.8 0z"/><circle cx="4.5" cy="11.7" r="1.5"/></svg><b></b></span>
   <span id="batt" hidden><svg viewBox="0 0 30 14"><rect x=".75" y=".75" width="25" height="12.5" rx="3.5"/><path d="M28 4.5v5"/><rect id="bfill" x="2.5" y="2.5" height="9" rx="2"/></svg><b></b></span>
@@ -822,6 +835,13 @@ $("mode").onclick = async e => { const to = e.target.dataset.m, p = piloting(); 
 $("imu1").onclick = () => api("imu_cal", { step: 1 }).then(() => toast("Upright taken. Now lay it on its back, beak straight up, and press 2")).catch(() => {});
 $("imu2").onclick = () => api("imu_cal", { step: 2 }).then(s => toast("IMU calibrated from two poses, " + s.cal.imu_how)).catch(() => {});
 $("imub").onclick = e => { const d = e.target.dataset; if (d && d.ax) api("imu_turn", { axis: d.ax, deg: +(d.deg || 180) }).then(() => toast(d.deg ? "Front turned a quarter left" : "Flipped about " + d.ax.toUpperCase())).catch(() => {}); };
+$("bset").onclick = () => { $("bhost").value = (S.brain && S.brain.host) || ""; $("bpw").value = ""; $("bdlg").showModal(); };
+$("bdlg").onclose = async () => {
+  if ($("bdlg").returnValue !== "go" || !$("bhost").value.trim()) return;
+  const q = { host: $("bhost").value.trim() }; if ($("bpw").value) q.password = $("bpw").value; $("bpw").value = "";
+  toast("Connecting to " + q.host + "…");
+  try { await api("brain_connect", q); toast("Duck connected"); } catch (e) {}
+};
 $("blink").onclick = async () => {
   $("blink").disabled = true;
   try { const on = S.brain && S.brain.on; await api(on ? "brain_disconnect" : "brain_connect", {}); toast(on ? "Duck disconnected" : "Duck connected"); }
