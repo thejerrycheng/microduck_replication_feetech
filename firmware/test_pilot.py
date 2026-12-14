@@ -32,7 +32,7 @@ def trial(nets, seed):
     d, s = duck.data, duck.servos
     d.qpos[s.qpos_idx] += rng.uniform(-0.0175, 0.0175, size=14)
     mujoco.mj_forward(duck.model, d)
-    pilot, log, marks = duck_pilot.Pilot(nets), [], {}
+    pilot, log, marks = duck_pilot.Pilot(nets, gentle=False), [], {}      # this repository's walk policy; the gentle pair: test_gentle.py
     for name, secs, what in STEPS:
         marks[name] = len(log)
         if what == "faster2":

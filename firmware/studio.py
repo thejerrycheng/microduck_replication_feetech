@@ -655,11 +655,34 @@ class Studio:
         try:
             t.update(state="thinking", error="")
             t["model"] = duck_chat.model()
-            answer = duck_chat.think(asked, t["past"], [n.replace("_", " ") for n in self._present(30)])
-            t["past"] = (t["past"] + [(asked, answer)])[-duck_chat.TURNS:]
-            t["log"].append(["duck", answer])
+            clips = {c["name"]: c for c in (getattr(self, "anims", None) or self._clips())}
+            pilot = ((self.brain.status() or {}).get("pilot") or {}) if self.brain else {}
+            driven = bool(pilot.get("live") and not pilot.get("ended"))
+            answer, act, raw = duck_chat.reply(asked, t["past"], [n.replace("_", " ") for n in self._present(30)], clips or None, driven)
+            t["past"] = (t["past"] + [(asked, raw or answer)])[-duck_chat.TURNS:]      # as the model wrote it: it keeps tagging
+            key = None
+            if act in duck_chat.ACTIONS:         # something for the legs: the pilot's key, if the request names it
+                key, act = duck_chat.action(act, asked) if driven else None, None
+                seated = pilot.get("state") in ("seated", "sit_down")
+                if key in ("sit", "stand"):      # one key for both: pressed only if it changes what the duck is doing
+                    key = "sit" if (key == "sit") != seated else None
+            elif act:                            # the gesture it chose, acted while it speaks (duck_agent Player.play, quiet)
+                act = duck_chat.gesture(act, asked, driven)
+            mark = clips.get(act, {}).get("emoji", "") if act else dict(sit="🪑", jump="⤴", flip="🤸", kick="⚽").get(key, "")
+            t["log"].append(["duck", (mark + " " if mark else "") + answer])
             t["state"] = "speaking"
-            time.sleep(self._say(answer, listen=GO_ON) + 0.3)
+            secs = self._say(answer, listen=GO_ON)
+            if key:
+                try:
+                    self.brain.pilot("press/" + key)
+                except Exception as e:
+                    print("action:", key, e, flush=True)
+            if act:
+                try:
+                    self.brain.anim(f"play/{act}?quiet")
+                except Exception as e:           # no gesture (not calibrated, a servo silent): the answer is still said
+                    print("gesture:", act, e, flush=True)
+            time.sleep(secs + 0.3)
         except Exception as e:
             t["error"] = str(e)
             t["log"].append(["error", str(e)])

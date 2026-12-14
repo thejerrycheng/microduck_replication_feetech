@@ -26,15 +26,25 @@ SCENARIO = [("stand", 1.0), ("up", 3.0), ("up+left", 2.0), ("stand", 1.0), ("run
             ("space", 0), ("stand", 3.0), ("r", 0), ("stand", 4.0), ("b", 0), ("stand", 2.0)]
 
 
+# The gentle walk (duck_pilot.GENTLE): OpenMicroDuck's own walk and stand policies for the HD1910, from a checkout of
+# JoyandAI/OpenMicroDuck beside this repository. Same actor shape and the same 61 -> 14 contract; packed when present.
+OPENMD = HERE.parent.parent / "OpenMicroDuck/policies"
+GENTLE = dict(gentle_walk="OpenMD_walk.onnx", gentle_stand="OpenMD_stand.onnx")
+
+
 def pack(dtype=np.float16):
-    """{role/name: array} from the ONNX exports the simulator uses by default."""
+    """{role/name: array} from the ONNX exports the simulator uses by default, plus the gentle pair if it is here."""
     import onnx
     from onnx import numpy_helper
     import engine
     out = {}
-    for role, name in engine.DEFAULTS.items():
-        init = {i.name: numpy_helper.to_array(i) for i in onnx.load(os.path.join(engine.EXPORTS, name)).graph.initializer}
-        out[f"{role}/mean"], out[f"{role}/scale"] = init["obs_normalizer._mean"][0].astype(np.float32), init["add"][0].astype(np.float32)
+    files = {role: os.path.join(engine.EXPORTS, name) for role, name in engine.DEFAULTS.items()}
+    files.update({role: str(OPENMD / name) for role, name in GENTLE.items() if (OPENMD / name).exists()})
+    for role, path in files.items():
+        init = {i.name: numpy_helper.to_array(i) for i in onnx.load(path).graph.initializer}
+        scale = [v for k, v in init.items() if v.shape == (1, 61) and k != "obs_normalizer._mean"]      # "add" here, "onnx::Div_24" in OpenMD's
+        assert len(scale) == 1, (role, list(init))
+        out[f"{role}/mean"], out[f"{role}/scale"] = init["obs_normalizer._mean"][0].astype(np.float32), scale[0][0].astype(np.float32)
         for i, k in enumerate((0, 2, 4, 6)):
             out[f"{role}/w{i}"], out[f"{role}/b{i}"] = init[f"mlp.{k}.weight"].astype(dtype), init[f"mlp.{k}.bias"].astype(dtype)
     return out
@@ -75,6 +85,8 @@ if __name__ == "__main__":
     print(f"{a.out}: {res['pack_bytes'] / 1e6:.2f} MB for {len(nets)} policies; scenario {len(rec)} ticks ({len(rec) / 50:.0f} s), ONNX falls {falls}")
     print(f"{'role':<10}{'ticks':>7}{'worst |da| rad':>16}{'RMS rad':>10}{'largest |a| rad':>17}")
     for role in nets:
+        if role in GENTLE:
+            continue                                # not in the simulator's scenario: firmware/test_gentle.py drives them
         rows = [(o, x) for r, o, x in rec if r == role]
         if not rows:
             res["roles"][role] = dict(ticks=0)

@@ -42,7 +42,7 @@ def trial(job):
     d, s, a = duck.data, duck.servos, duck.free_qadr
     d.qpos[s.qpos_idx] += rng.uniform(-0.0175, 0.0175, size=14)
     mujoco.mj_forward(duck.model, d)
-    pilot = duck_pilot.Pilot(policy_net.load(HERE / "policies.npz"))
+    pilot = duck_pilot.Pilot(policy_net.load(HERE / "policies.npz"), gentle=False)
     body = duck_pilot.ClipBody(clip) if mode == "whole body" else None
     ease = lambda u: u * u * u * (u * (6 * u - 15) + 10)
     T, t, n, path, zmax, states, ended = clip["T"], -0.5 - 1.5, 0, 0.0, 0.0, [], "end"

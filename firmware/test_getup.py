@@ -84,7 +84,7 @@ def trial(job):
         d.ctrl[:] = 0
         mujoco.mj_step(duck.model, d)
     s.reset(d.qpos[s.qpos_idx].copy())
-    pilot = duck_pilot.Pilot(policy_net.load(HERE / "policies.npz"))
+    pilot = duck_pilot.Pilot(policy_net.load(HERE / "policies.npz"), gentle=False)
     tilt_of = lambda z: math.degrees(math.acos(max(-1.0, min(1.0, 1 - 2 * (z[1] ** 2 + z[2] ** 2)))))
     tilt0, z0 = tilt_of(d.qpos[a + 3:a + 7]), float(d.qpos[a + 2])
     ask, got, up_t, up_since = [], [], None, None

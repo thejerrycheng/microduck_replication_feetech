@@ -73,9 +73,25 @@ CLIP_SKILL_MAX_S, CLIP_LANDED_S, CLIP_STANDUP_S = 6.0, 0.3, 3.0
 CLIP_STILL_S, CLIP_STILL_MAX_S = 0.4, 1.5
 
 
+# The gentle walk: OpenMicroDuck's walk and stand policies (policy_pack.GENTLE) in place of this repository's walk
+# policy, run the way their README deploys them (robotd 0.13.3): the walk network while any speed is commanded, at 0.7
+# of its action, the stand network at zero command, and the goals low-passed (legs 0.7, head 0.5 of each new goal per
+# tick; that this is the meaning of robotd's `legs_lowpass` is an assumption, the simulator walks with it). Simulated
+# next to this repository's walk policy (firmware/test_gentle.py): leg goals move 3-4 deg a tick instead of 13-16, and
+# it keeps its feet with the hip pitch zeros 5 deg off, where the other falls stepping back; it is about a third as
+# fast. It does not run or sprint and does not get up by itself: a fall goes straight to the stand-up policy.
+GENTLE = ("gentle_walk", "gentle_stand")
+GENTLE_SCALE, GENTLE_LEGS, GENTLE_HEAD = 0.7, 0.7, 0.5
+GENTLE_MAX_LEVEL = 3                     # its fastest commands: at level 5's (0.6 m/s, 0.8 rad/s) the simulated duck fell in 4 of 4
+HEAD = [JOINTS.index(n) for n in ("neck_pitch", "head_pitch", "head_yaw", "head_roll")]
+LEGS = [i for i in range(len(JOINTS)) if i not in HEAD]
+
+
 class Pilot:
-    def __init__(self, nets, level=3):
+    def __init__(self, nets, level=3, gentle=True):
         self.nets, self.level = nets, level
+        self.gentle = gentle and all(r in nets for r in GENTLE)       # the gentle walk, when the pack has it ("gentle" key)
+        self.out = DEFAULT_POSE.copy()           # the goals last returned: what the gentle walk's low-pass starts from
         self.state, self.t, self.t0 = "stand", 0.0, 0.0
         self.stick, self.run, self.sit_pending = (0.0, 0.0, 0.0), False, False
         self.cmd, self.last = np.zeros(13), np.zeros(14)
@@ -96,6 +112,11 @@ class Pilot:
         self.held_up = False                     # any request hands the stand back to the walk policy first
         if key in ("faster", "slower"):
             self.level = min(len(LEVELS), max(1, self.level + (1 if key == "faster" else -1)))
+        elif key == "gentle":
+            if all(r in self.nets for r in GENTLE):
+                self.gentle = not self.gentle
+            else:
+                self.note = "gentle walk: not in this policy pack"
         elif key == "sit":
             if st in ("seated", "sit_down"):
                 self._to("stand_up")
@@ -135,13 +156,19 @@ class Pilot:
         obs = np.concatenate([gyro, grav, np.asarray(jpos) - DEFAULT_POSE, jvel, self.last, self.cmd]).astype(np.float32)
         self.obs = obs                           # kept for the run log (run_log.py): exactly what the network is given
         self.last = np.asarray(self.nets[self.role](obs), dtype=np.float64)
-        return DEFAULT_POSE + self.last
+        if self.role in GENTLE:
+            goal = DEFAULT_POSE + (GENTLE_SCALE if self.role == "gentle_walk" else 1.0) * self.last
+            self.out[LEGS] += GENTLE_LEGS * (goal[LEGS] - self.out[LEGS])
+            self.out[HEAD] += GENTLE_HEAD * (goal[HEAD] - self.out[HEAD])
+        else:
+            self.out = DEFAULT_POSE + self.last
+        return self.out.copy()
 
     def _operate(self, turn):
         st, age = self.state, self.t - self.t0
         x, y, w = self.stick
-        moving, lv = any(self.stick), LEVELS[self.level - 1]
-        run = self.run and y > 0 and x == 0 and w == 0
+        moving, lv = any(self.stick), LEVELS[(min(self.level, GENTLE_MAX_LEVEL) if self.gentle else self.level) - 1]
+        run = self.run and y > 0 and x == 0 and w == 0 and not self.gentle
         gait = ("sprint" if lv["run"] == "sprint" and "sprint" in self.nets else "run") if run else "walk"
         self.down_t = (self.down_t if self.down_t is not None else self.t) if self.tilt > FALL_DEG else None
         self.up_t = (self.up_t if self.up_t is not None else self.t) if self.tilt < UPRIGHT_DEG else None
@@ -153,7 +180,11 @@ class Pilot:
             self.falls += 1
             self.down = True                     # one fall until it is upright again
             self.sit_pending = False
-            if st in ("stand", "walk", "stopping") and not GETUP_S:
+            if st in ("stand", "walk", "stopping") and self.gentle and "recovery" in self.nets:
+                self._to("recover")              # the gentle pair does not get up by itself
+                self.last[:] = 0
+                st, age = "recover", 0.0
+            elif st in ("stand", "walk", "stopping") and not GETUP_S:
                 self.note = "fell: the walk policy gets up by itself"      # VelStand keeps its command and recovers
             elif st in ("stand", "walk", "stopping"):
                 self.note = "fell: the walk policy first"                   # ... and the stand-up policy if it has not
@@ -224,19 +255,19 @@ class Pilot:
             # a clip's wiggle / side-step / step back, on the walk policy as Duck Live does (engine.Duck, anim.twist):
             # the clip's curve is already smooth, so it is not slewed; the stick, when touched, wins
             self.held_up = False
-            self.role = "walk"
             self.v = [min(TWIST_HI[i], max(TWIST_LO[i], float(tw[i]))) for i in range(3)]
             self.cmd[0:3] = self.v
+            self.role = self._walk_role()
         elif st == "stand" and self.held_up:
             self.role = "recovery"               # holding the stand it got up into, zero command
             self.v = [0.0, 0.0, 0.0]
         elif st in ("walk", "stopping", "stand"):
-            self.role = "walk"
             if st == "walk":                     # +vy and +yaw are to the duck's left
                 self._slew(y * (lv["walk"] if y > 0 else min(WALK_VX_BACK, lv["walk"])), -x * min(WALK_VY_MAX, 0.7 * lv["walk"]), -w * lv["yaw"])
             else:
                 self._slew(0.0, 0.0, 0.0)
             self.cmd[0:3] = self.v
+            self.role = self._walk_role()
         elif st in ("run", "sprint"):
             self.role = st
             if st == "sprint":
@@ -248,6 +279,13 @@ class Pilot:
             self.role = "sitstand"
             self.v = [0.0, 0.0, 0.0]
             self.cmd[0] = 1.0 if st in ("sit_down", "seated") else 0.0
+
+    def _walk_role(self):
+        """Which network walks and stands: this repository's one policy for both, or the gentle pair (its walk
+        network while any speed is commanded, its stand network at zero command)."""
+        if not self.gentle:
+            return "walk"
+        return "gentle_walk" if any(abs(v) > 1e-3 for v in self.v) else "gentle_stand"
 
     def _end(self):
         if self.tilt < UPRIGHT_DEG:
@@ -264,7 +302,7 @@ class Pilot:
                 and max(abs(v) for v in self.v) < 0.02 and self.twist is None)
 
     def status(self):
-        return dict(state=self.state, role=self.role, level=self.level, tilt=round(self.tilt, 1), falls=self.falls,
+        return dict(state=self.state, role=self.role, level=self.level, gentle=self.gentle, tilt=round(self.tilt, 1), falls=self.falls,
                     cmd=[round(v, 2) for v in self.v], note=self.note)
 
 

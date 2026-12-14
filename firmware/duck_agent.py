@@ -103,6 +103,18 @@ def _pcm():
     return "plughw:aic3104" if _kernel_codec() else "hw:0,0"
 
 
+def _ulaw_pcm(data, rate, gain):
+    """8-bit mu-law bytes (G.711, as anim_pack.mulaw writes them) at `rate` Hz -> the sound card's 32-bit stereo at
+    RATE, `gain` of full scale. With numpy: Python 3.13, which the duck runs, no longer has `audioop`."""
+    import numpy as np
+    u = ~np.frombuffer(data, np.uint8)
+    mag = (((u & 0x0F).astype(np.int32) << 3) + 0x84 << ((u >> 4) & 7)) - 0x84
+    x = np.where(u & 0x80, -mag, mag).astype(np.float64)                         # 16-bit samples
+    n = len(x) * RATE // rate
+    x = np.interp(np.arange(n) * (rate / RATE), np.arange(len(x)), x) if n != len(x) else x
+    return np.repeat(np.clip(np.round(x * 65536 * gain), -2 ** 31, 2 ** 31 - 1).astype("<i4"), 2).tobytes()
+
+
 def _v4l2(*args):
     return subprocess.run(["v4l2-ctl", "-d", "/dev/video0", *args], capture_output=True, text=True, timeout=4).stdout
 
@@ -332,7 +344,9 @@ class Player:
             out.append(-(v & 0x7FFF) if v & 0x8000 else v)
         return out
 
-    def play(self, name):
+    def play(self, name, quiet=False):
+        """`quiet`: the head (and legs) only. The clip's own sound is not played and the beak is left alone, for a
+        gesture made while the duck speaks: the speech has the speaker and moves the beak (Sensors.speak)."""
         lib = self.library()
         clip = next((c for c in lib["clips"] if c["name"] == name), None)
         if clip is None:
@@ -347,7 +361,7 @@ class Player:
         self._present()                            # the head servos answer, or this raises before anything moves
         self.stop(release=False)
         self.halt.clear()
-        self.now = dict(name=name, t=0.0, T=clip["T"])
+        self.now = dict(name=name, t=0.0, T=clip["T"], quiet=bool(quiet))
         threading.Thread(target=self._run, args=(clip, [cal[i] for i in self.IDS], lib["rate"], self.now), daemon=True).start()
         return self.now
 
@@ -378,7 +392,9 @@ class Player:
             head = [v / 1000 for v in row[1:5]]                    # offsets; the model's joint ranges bound them
             return [d + o for d, o in zip(self.DEFAULT, head + [row[5] / 100 * self.BEAK])]
 
-        keys, sound = clip["k"], None
+        keys, sound, quiet = clip["k"], None, mine.get("quiet")
+        ids = self.IDS[:4] if quiet else self.IDS            # quiet: the beak (the fifth) is the speech's
+        goto = (lambda t: self._goto(t)) if not quiet else (lambda t: self._sync(42, {sid: (lambda v: bytes([v & 0xFF, v >> 8, 0, 0, 0, 0]))(abs(x) | (0x8000 if x < 0 else 0)) for sid, x in zip(ids, t)}))
 
         def at(ms):
             i = max(0, min(len(keys) - 2, next((n for n, k in enumerate(keys) if k[0] > ms), len(keys)) - 1))
@@ -394,9 +410,9 @@ class Player:
                 first, rest, T = ticks(at(0)), ticks(list(self.DEFAULT)), clip["T"]
                 over = self.driven()
                 if not over:
-                    self._goto(start)
-                    self._sync(40, {sid: bytes([1]) for sid in self.IDS})
-                else:                              # only the beak is ours to switch on
+                    goto(start)
+                    self._sync(40, {sid: bytes([1]) for sid in ids})
+                elif not quiet:                    # only the beak is ours to switch on
                     self._sync(42, {34: (lambda v: bytes([v & 0xFF, v >> 8, 0, 0, 0, 0]))(abs(start[4]) | (0x8000 if start[4] < 0 else 0))})
                     self._sync(40, {34: bytes([1])})
                 import duck_pilot
@@ -429,8 +445,9 @@ class Player:
                         q = at(min(T, max(0.0, t)) * 1000)
                         head = list(q[:4])
                         self.mix = (w, head)
-                        self._sync(42, {34: (lambda v: bytes([v & 0xFF, v >> 8, 0, 0, 0, 0]))((lambda t: abs(t) | (0x8000 if t < 0 else 0))(ticks(q)[4] if 0 <= t <= T else rest[4]))})
-                        if sound is None and clip["snd"] and t >= clip["snd_at"]:
+                        if not quiet:
+                            self._sync(42, {34: (lambda v: bytes([v & 0xFF, v >> 8, 0, 0, 0, 0]))((lambda t: abs(t) | (0x8000 if t < 0 else 0))(ticks(q)[4] if 0 <= t <= T else rest[4]))})
+                        if sound is None and not quiet and clip["snd"] and t >= clip["snd_at"]:
                             sound = self._sound(random.choice(clip["snd"]), rate)
                         mine["t"] = round(min(T, max(0.0, t)), 2)
                         time.sleep(max(0.001, 0.02 - (time.monotonic() - t0) % 0.02))
@@ -442,12 +459,12 @@ class Player:
                         goal = [round(a + (b - a) * w) for a, b in zip(start, first)]
                     elif t <= T:
                         goal = ticks(at(t * 1000))
-                        if sound is None and clip["snd"] and t >= clip["snd_at"]:
+                        if sound is None and not quiet and clip["snd"] and t >= clip["snd_at"]:
                             sound = self._sound(random.choice(clip["snd"]), rate)
                     else:
                         w, last = ease((t - T) / 0.4), ticks(at(T * 1000))
                         goal = [round(a + (b - a) * w) for a, b in zip(last, rest)]
-                    self._goto(goal)
+                    goto(goal)
                     mine["t"] = round(min(T, max(0.0, t)), 2)
                     time.sleep(max(0.001, 0.02 - (time.monotonic() - t0) % 0.02))
             except OSError as e:
@@ -461,10 +478,11 @@ class Player:
 
     def _sound(self, name, rate):
         """Start one of the pack's sounds: 8-bit mu-law -> what the codec needs (48 kHz, 32-bit, stereo, -6 dB)."""
-        import audioop
-        pcm = audioop.ulaw2lin(open(f"{ANIM}/{name}", "rb").read(), 2)
-        pcm = audioop.ratecv(pcm, 2, 1, rate, RATE, None)[0]
-        pcm = audioop.tostereo(audioop.mul(audioop.lin2lin(pcm, 2, 4), 4, self.duck._gain()), 4, 1, 1)
+        try:
+            pcm = _ulaw_pcm(open(f"{ANIM}/{name}", "rb").read(), rate, self.duck._gain())
+        except Exception as e:                     # a clip without its sound still plays
+            print("animation: no sound:", e, flush=True)
+            return None
         self.duck.sound = self.duck.codec()
         p = subprocess.Popen(["aplay", "-q", "-D", _pcm(), "-f", "S32_LE", "-r", str(RATE), "-c", "2", "-t", "raw"],
                              stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -500,13 +518,20 @@ class Drive:
 
     Units: a joint angle is (ticks - zero) * 2 pi / 4096 * direction from the calibration, a speed is the servo's
     count * 50 ticks/s the same way; targets go back to ticks through the same numbers and are not clipped to the
-    joint's range for the legs (the policies stand up by asking past it; the simulator does not clip either). The neck
-    and head are held to the model's range, where the simulated joints stop."""
+    joint's range for the legs (the policies stand up by asking past it; the simulator does not clip either). The neck,
+    the head and the two hip yaws are held to the model's range, where the simulated joints stop and the real ones
+    do not."""
     IDS = (20, 21, 22, 23, 24, 30, 31, 32, 33, 10, 11, 12, 13, 14)        # duck_pilot.JOINTS order
     NECK_PAST = math.radians(3)                                           # how far past its range the simulated neck is pushed
+    YAW, YAW_PAST = (0, 9), math.radians(4)                               # the hip yaws (JOINTS order), and the same for them
     BLEND = 2.0                                                           # s from the pose it starts in to the policy's
     ALL = IDS + (34,)                                                     # the log's servo order: the joints, then the beak
     EXTRAS_BY = 0.014                                                     # s into a tick after which the log's read is skipped
+    # A live run ends by itself (every joint limp, as `stop`) on either of these. 2026-12-10, run_0013: both hip yaws
+    # sat on their stops at full load for 25 s under a runaway target and pulled an 8.1 V battery to 5.8 V.
+    STALL_LOAD, STALL_RATE, STALL_S = 900, 0.2, 1.5                       # a joint at this load (0.1 % of stall) or more, turning slower than this [rad/s], for this long
+    STALL_NOT = ("recover", "stand_up", "jump", "flip", "kick")           # ...except in these states: getting up and leaping push hard on purpose
+    LOW_V, LOW_S = 6.0, 1.0                                               # the supply (median of the servos' readings) under this for this long
 
     def __init__(self, duck):
         self.duck, self.halt, self.lock, self.pilot, self.info = duck, threading.Event(), threading.Lock(), None, None
@@ -540,8 +565,11 @@ class Drive:
             raise OSError("calibrate first: joints and IMU")
         if not os.path.exists(POLICIES):
             raise OSError("no policies on the duck yet: connect a Mac studio once")
-        if self._read() is None or self.duck.imu() is None:
+        now = self._read()
+        if now is None or self.duck.imu() is None:
             raise OSError("the joints or the IMU do not answer: is the servo power on?")
+        if live:
+            self._seam({i: now[i][0] for i in self.IDS}, cal)
         self.stop(release=False)
         self.duck.player.stop(release=False)
         self.halt.clear()
@@ -564,7 +592,7 @@ class Drive:
         self.stick, self.stick_t = (float(x), float(y), float(w), bool(run)), time.monotonic()
 
     def press(self, key):
-        if key not in ("sit", "jump", "flip", "kick", "faster", "slower"):
+        if key not in ("sit", "jump", "flip", "kick", "faster", "slower", "gentle"):
             raise OSError(f"no such key: {key}")
         self.keys.append(key)
 
@@ -603,6 +631,29 @@ class Drive:
                 for b in (got.get(i) for i in self.ALL)]
         return list(zip(*rows))
 
+    def _seam(self, pos, cal):
+        """Raise if a joint reads outside 0-4095: it is past its encoder's seam, where the servo cannot be sent.
+        2026-12-10, run_0022/23: started with the left thigh folded up, its servo (22) read -978 and -1163; the goal,
+        written on that side of the seam (-2360), was taken as 0 by the servo, half a turn from home, and the leg
+        was thrown up into the body at full load. No goal brings a joint back across its seam: it is moved by hand."""
+        for i, p in pos.items():
+            if not 0 <= p <= 4095:
+                name = cal[i].get("name") or f"servo {i}"
+                raise OSError(f"{name} (servo {i}) reads {int(p)}, past its encoder's seam: the servo cannot be driven from there. "
+                              "Move that joint by hand towards the standing pose and start again")
+
+    def _guard(self, extras, rate, state, stuck, now):
+        """Raise if a joint has been stalled for STALL_S: at STALL_LOAD or more and all but still. `stuck` (14, kept by
+        the caller) holds since when each joint has been; a joint whose load was not read starts again."""
+        import duck_pilot
+        for i in range(14):
+            if not abs(extras[0][i]) >= self.STALL_LOAD or abs(rate[i]) >= self.STALL_RATE or state in self.STALL_NOT:
+                stuck[i] = float("nan")
+            elif stuck[i] != stuck[i]:
+                stuck[i] = now
+            elif now - stuck[i] >= self.STALL_S:
+                raise OSError(f"stopped by itself: {duck_pilot.JOINTS[i]} (servo {self.IDS[i]}) pushed at full load for {self.STALL_S:g} s without moving: against its stop?")
+
     def _recorder(self, live, cal):
         """Open this run's log, or None (and why in the status) if it cannot be: a run never waits on its log."""
         import duck_pilot, run_log
@@ -629,6 +680,14 @@ class Drive:
         # policies stand up by asking past the range, and holding those back takes the force away.
         lo = np.array([j["min_rad"] for j in cal]) - self.NECK_PAST
         hi = np.array([j["max_rad"] for j in cal]) + self.NECK_PAST
+        # The hip yaws are the one exception among the legs. Walking, the policies ask them for -570 and +470 deg and
+        # the simulated joints lean on their stops at -25 and +25 (reaching -29 and +29). The real joints have no stop
+        # before 62-65 deg: 2026-12-10, run_0013/18/19, both went there at full load on the first walk command and
+        # the duck fell within a second. A simulated duck with the stop moved out to 63 deg does the same (10 falls
+        # in 6 trials); with the targets held to the range + 4 deg it walks and runs as trained (0 falls).
+        yaw = list(self.YAW)
+        ylo = np.array([cal[i]["min_rad"] for i in yaw]) - self.YAW_PAST
+        yhi = np.array([cal[i]["max_rad"] for i in yaw]) + self.YAW_PAST
         word = lambda t: (lambda w: bytes([w & 0xFF, w >> 8, 0, 0, 0, 0]))(abs(t) | (0x8000 if t < 0 else 0))
         # The HD1910 counts on past one turn (it reads e.g. 4940 or 6412, not 0-4095), so a joint can be read a whole
         # turn away from its zero. 2026-11-20: the left hip yaw was read at -196.6 deg, the policies saw that, and its
@@ -653,6 +712,8 @@ class Drive:
                 t0 = nxt = time.monotonic()
                 gyro, quat, pos, vel, bad = np.zeros(3), (1.0, 0.0, 0.0, 0.0), start.copy(), np.zeros(14), 0
                 raw, sens, late, cpu = (float("nan"),) * 4, (float("nan"),) * 3, 0.0, (float("nan"),) * 2
+                stuck, low = np.full(14, np.nan), None                   # since when each joint is stalled, the supply low
+                seam, by_id = 0, {i: j for i, j in zip(self.IDS, cal)}
                 while not self.halt.is_set():
                     t = time.monotonic()
                     got, imu = self._read(), self.duck.imu()
@@ -675,12 +736,16 @@ class Drive:
                         pressed |= keymap.get(key, 0)
                         pilot.press(key)
                     turn = turn_of(pos)
+                    seam = seam + 1 if live and turn.any() else 0              # three readings in a row, not one bad one
+                    if seam >= 3:
+                        self._seam({i: p for i, p in zip(self.IDS, pos)}, by_id)
                     target = pilot.tick(gyro, quat, (pos - turn - zero) * k, vel * 50 * k)
                     mix = self.duck.player.mix                           # a clip playing on top: it has the head
                     if mix and pilot.state in ("stand", "walk", "stopping", "seated", "run", "sprint"):
                         target = target.copy()
                         target[5:9] = (1 - mix[0]) * target[5:9] + mix[0] * np.array(mix[1])
                     target[5:9] = np.clip(target[5:9], lo[5:9], hi[5:9])       # neck and head: the model's own stops
+                    target[yaw] = np.clip(target[yaw], ylo, yhi)               # hip yaws: the same (see above)
                     ticks = np.clip(np.round(zero + turn + target / k), -32767, 32767)
                     u = 1.0
                     if live:
@@ -690,6 +755,19 @@ class Drive:
                         self._sync(42, {sid: word(int(v)) for sid, v in zip(self.IDS, ticks)})
                     n = info["ticks"] = info["ticks"] + 1
                     ms = (time.monotonic() - t) * 1e3
+                    extras = None
+                    if (live or rec) and time.monotonic() - t < self.EXTRAS_BY:      # the servos' own measurements, after the write
+                        try:
+                            extras = self._extras()
+                        except OSError:
+                            pass
+                    if live and extras:
+                        self._guard(extras, vel * 50 * k, pilot.state, stuck, time.monotonic())
+                        v = np.array(extras[3], dtype=float)
+                        v = float(np.median(v[np.isfinite(v)])) if np.isfinite(v).any() else float("nan")
+                        low = None if not v < self.LOW_V else low or (time.monotonic(), v)
+                        if low and time.monotonic() - low[0] >= self.LOW_S:
+                            raise OSError(f"stopped by itself: the supply fell to {v:.1f} V and stayed under {self.LOW_V:g} V for {self.LOW_S:g} s")
                     if rec and rec.error is None:
                         try:
                             if n % 50 == 1:
@@ -705,9 +783,8 @@ class Drive:
                                     ("target", target), ("goal", ticks), ("pos", pos), ("vel", vel), ("cpu_temp", cpu[0]),
                                     ("cpu_load", cpu[1])):
                                 rec.put(name, value)
-                            if time.monotonic() - t < self.EXTRAS_BY:    # the servos' own measurements, after the write
-                                for name, value in zip(("load", "current", "temp", "volt", "status"), self._extras()):
-                                    rec.put(name, value)
+                            for name, value in zip(("load", "current", "temp", "volt", "status"), extras or ()):
+                                rec.put(name, value)
                             rec.commit()
                         except Exception as e:                           # the log must never stop a run
                             rec.error = info["log_error"] = str(e)
@@ -1375,7 +1452,7 @@ class Handler(BaseHTTPRequestHandler):
                 what = self.path[6:]
                 out = json.dumps(dict(pack=DUCK.player.install(body)) if what == "install" else
                                  dict(now=DUCK.player.stop()) if what == "stop" else
-                                 dict(now=DUCK.player.play(what[5:]))).encode()
+                                 dict(now=DUCK.player.play(what[5:].split("?")[0], quiet=what.endswith("?quiet")))).encode()
             except (OSError, ValueError) as e:
                 out = json.dumps(dict(error=str(e))).encode()
         elif self.path == "/speak":

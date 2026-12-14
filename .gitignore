@@ -40,3 +40,12 @@ firmware/calibration.json
 # face pictures collected by the studio (personal), and the face detector model beside them
 firmware/faces/
 firmware/voice/
+
+# stray recordings and scratch output in the repository's root (a test recording can hold a voice)
+/*.wav
+/*.raw
+/*.nv12
+# the duck's flight-recorder files, wherever they are copied to (logs/ is ignored above)
+*.f32
+# scratch copies made while testing
+firmware/_tmp_*

@@ -38,8 +38,8 @@ import numpy as np
 
 CAP = 500e6                         # bytes of runs kept on the duck (about 3 h of driving); the oldest go first
 STATES = ["stand", "walk", "run", "sprint", "stopping", "sit_down", "seated", "stand_up", "jump", "flip", "kick", "recover"]
-ROLES = ["walk", "run", "sprint", "sitstand", "jump", "roulade", "recovery", "kick"]
-KEYS = ["sit", "jump", "flip", "kick", "faster", "slower"]            # `keys` is a bit mask, bit i = KEYS[i]
+ROLES = ["walk", "run", "sprint", "sitstand", "jump", "roulade", "recovery", "kick", "gentle_walk", "gentle_stand"]
+KEYS = ["sit", "jump", "flip", "kick", "faster", "slower", "gentle"]            # `keys` is a bit mask, bit i = KEYS[i]
 LAYOUT = [("t", 1),                 # s since the run began (monotonic clock), at the start of the tick
           ("ms", 1),                # how long the tick took: read, policy, write (not the extras read after it)
           ("late", 1), ("missed", 1),   # 1 if the tick before overran its 20 ms / if this tick's reading failed
@@ -144,7 +144,7 @@ class Recorder:
 # ---- on the Mac -------------------------------------------------------------------------------------------------------
 HERE = Path(__file__).resolve().parent
 LOCAL = HERE.parent / "logs/duck_runs"
-REMOTE = "/data/runs"
+REMOTE = "$(mountpoint -q /data && echo /data || echo $HOME/microduck)/runs"      # as duck_agent.RUNS: the data partition if the duck has one
 
 
 class Run(dict):
@@ -185,13 +185,13 @@ def pull(host="microduck"):
     import subprocess
     LOCAL.mkdir(parents=True, exist_ok=True)
     ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host]
-    out = subprocess.run([*ssh, f"cd {REMOTE} 2>/dev/null && stat -c '%s %n' run_* 2>/dev/null"], capture_output=True, text=True, timeout=30)
+    out = subprocess.run([*ssh, f"cd \"{REMOTE}\" 2>/dev/null && stat -c '%s %n' run_* 2>/dev/null"], capture_output=True, text=True, timeout=30)
     if out.returncode == 255:
         sys.exit(f"cannot reach {host} over SSH")
     want = [(int(s), n) for s, n in (line.split() for line in out.stdout.splitlines()) if not n.endswith(".part")]
     todo = [n for s, n in want if not (LOCAL / n).exists() or (LOCAL / n).stat().st_size != s or n.endswith(".json")]
     if todo:
-        tar = subprocess.run([*ssh, f"tar cf - -C {REMOTE} " + " ".join(todo)], capture_output=True, timeout=600)
+        tar = subprocess.run([*ssh, f'tar cf - -C "{REMOTE}" ' + " ".join(todo)], capture_output=True, timeout=600)
         subprocess.run(["tar", "xf", "-", "-C", str(LOCAL)], input=tar.stdout, check=True)
     print(f"{len(want) // 2} runs on {host}, {len([n for n in todo if n.endswith('.f32')])} copied to {LOCAL}")
 

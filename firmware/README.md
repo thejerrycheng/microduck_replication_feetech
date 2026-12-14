@@ -139,10 +139,21 @@ the duck itself. The page has two halves, switched in the top bar as on the phon
   speed slider (1 to 5), the stick (forward / back, sidestep), sit, run, jump, flip, and the turn slider; the chip under
   the bar shows what the pilot is doing, the speed it commands and the loop rate. Keys: arrows, Shift = run, S sit,
   Space jump, R flip, A / D speed. `http://127.0.0.1:8770/#control` opens straight into it.
+  **Gentle walk** (the wave button, G; on by default when the pack has it): OpenMicroDuck's own walk and stand
+  policies for the HD1910 in place of this project's walk policy, deployed as their README says (walk actions at
+  0.7, leg goals low-passed). Simulated (`firmware/test_gentle.py`): leg goals move 3-4 deg a tick instead of 13-16,
+  no fall with the hip pitch zeros 5 deg off (the other policy falls stepping back), about half the speed, capped at
+  speed 3, no running. A jump from it lands in a lean the stand-up policy straightens (3 of 3 simulated). Not yet
+  run on the duck. `policy_pack.py` packs the pair from an OpenMicroDuck checkout beside this repository.
 
 The switch only changes what is on screen. Power starts the policies (pressed twice: the legs move) and, pressed twice
 again, sits the duck down and lets every joint go limp; Shift-click is a dry run (it reads and computes, nothing
-moves). Going back to Setup with the policies on does the same sit-and-let-go first.
+moves). Going back to Setup with the policies on does the same sit-and-let-go first. While the policies have the duck
+a red stop button sits beside Power (key: Esc): one press ends the policy and lets every joint go limp at once, with
+no sitting down first, so the duck drops where it is. The duck also stops a live run by itself, the same way, when
+a joint pushes at 90 % of its stall load or more for 1.5 s without moving (against its stop; not while getting up,
+jumping, flipping or kicking), or when the supply stays under 6.0 V for 1 s (`Drive.STALL_*`, `LOW_*` in
+`duck_agent.py`); the reason shows where the panel says "Ready" and in the run's log.
 
 | piece | file | what it is |
 |---|---|---|
@@ -192,7 +203,7 @@ any error it stops recording and the status says why (`log_error`). The folder i
 (173.5 MB per hour of driving), the oldest runs deleted first.
 
 ```bash
-~/.venvs/microduck_live/bin/python firmware/run_log.py pull      # new runs -> logs/duck_runs/ (not in git)
+~/.venvs/microduck_live/bin/python firmware/run_log.py pull [host]   # new runs -> logs/duck_runs/ (not in git); host: the duck's SSH name, default microduck
 ~/.venvs/microduck_live/bin/python firmware/run_log.py list
 ~/.venvs/microduck_live/bin/python firmware/run_log.py show      # the newest run: rate, falls, tracking error, load, temperature, battery
 ~/.venvs/microduck_live/bin/python firmware/run_log.py plot      # docs/figures/run_<name>.pdf
@@ -448,6 +459,17 @@ a man or a woman and to use a name instead of "sir" or "ma'am" unless `people` s
 about the people the duck sees when Greet is on, and about the owner otherwise.
 `python firmware/duck_chat.py "Who are you?"` checks Ollama on its own.
 
+**Gestures.** The model also chooses one of the duck's emotion clips for each answer: it is told the clips by name
+with when each fits, writes one as a tag in front of its answer (`[laugh] ...`), and the studio takes the tag off,
+says the rest and plays that clip on the duck while it speaks, without the clip's own sound and without its beak
+(the speech has both). Asked to dance, sing or play dead, it picks that clip. With the policies driving, a clip
+that jumps, flips or sits down is played only when the request names it (`duck_chat.WHOLE_BODY`); chosen as a mood
+it becomes a head-only one (happy -> excited). While the policies drive, it can also be asked to sit down, stand up, jump,
+flip or kick: the model answers with that tag (`[sit]`) and the studio presses the pilot's key, but only when the
+request itself contains the word (`duck_chat.ACTIONS`); with the policies off the model is told its legs are off.
+`"gestures": false` in `chat.json` switches this off. Tested with a
+stand-in for the model (tag forms, the swap, the history); not yet with Ollama or on the duck.
+
 Works on the duck with a real voice and an Ollama model since 2026-12-05, spoken from close to it. The version
 with the phrase cut off and the six seconds of listening on is tested on the desktop only, with synthetic speech fed
 in at real speed: eight of eight requests understood word for word over two sets of sentences (after the phrase
@@ -522,7 +544,13 @@ Above P ≈ 32 the servo is speed-limited: no faster, only more overshoot. The p
 is measured from the real mechanism instead of from an assumed 2048.
 
 1. Press **Calibrate**: every servo goes limp. Lay the duck flat on its back and pose it by hand at home: every
-   joint at the model's zero pose (legs straight, head straight, beak closed), which is the pose the 3-D duck shows.
+   joint at the model's zero pose (shins in line with the trunk, soles square to them, thighs slanting back to the
+   knees, head straight, beak closed), which is the pose the 3-D duck shows.
+   A printed tray does the posing: `cad/calibration_jig/out/calibration_jig.stl` (or `_body` + `_head`, two pieces
+   with a dovetail, for beds under 250 mm). The duck lies in it on its back with both heels, both knees (the back of
+   the thighs), the back of the trunk shells and the back of the head in their seats, which fixes all 14 joints at zero; on a level table it is also
+   the "on its back, beak straight up" pose of the IMU calibration. `cad/calibration_jig/build_jig.py` builds it
+   from OpenMicroDuck's printed parts and says in its header what each pocket touches.
 2. Switch **Hold** on: every joint holds where it is. Click a joint and trim it with the slider or the ‹ › buttons
    (0.2° a step, at most ±22° from where it was caught). A joint's own torque switch releases just that joint to
    move it by hand again.
